@@ -16,7 +16,8 @@ public interface DrillAttemptRepository extends JpaRepository<DrillAttempt, Long
      *
      * The joins are explicit because the CSV export reads score and user on every
      * row; lazily loading them would issue two queries per drill, and a full
-     * cohort is 30 students x 20 sessions x 6 drills.
+     * cohort is 30 students x 12 sessions (Pre-Test, 10 Practice, Post-Test)
+     * x 6 drills.
      */
     @Query("select da from DrillAttempt da "
             + "join fetch da.score s "

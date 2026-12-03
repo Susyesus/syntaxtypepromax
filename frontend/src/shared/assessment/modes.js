@@ -30,8 +30,9 @@ export const GAME = {
 // Practice rounds a student must finish, after their Pre-Test, before the
 // Post-Test unlocks. Practice is capped at this many until the Post-Test is
 // taken, so every student gets the same dose; after it, Practice is unlimited.
-// Set by the team lead from GO1 ("≥35% fewer syntax errors after 20 sessions").
-export const REQUIRED_PRACTICE_ROUNDS = 20;
+// Refactored SRS v3.0: 10 Practice sessions per game before the Post-Test.
+// Was 20 before December 2026.
+export const REQUIRED_PRACTICE_ROUNDS = 10;
 
 export const MODE_META = {
     [MODE.PRE_TEST]: {
