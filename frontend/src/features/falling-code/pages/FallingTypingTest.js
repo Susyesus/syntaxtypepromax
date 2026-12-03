@@ -5,6 +5,12 @@ import { authFetch } from "../../../shared/api/authFetch";
 import { useScoreSubmission } from "../../../shared/hooks/useScoreSubmission";
 import { buildChallengeForMode, practiceBank, testBank } from "../data/fallingBanks";
 import { bugInjectionChance, getBugInjectionConfig } from "../data/bugInjectionConfig";
+import {
+    BASE_FALL_RATE, BUGGY_LINE_CHANCE, DIFFICULTY_FALL_RAMP, LINE_CHANCE_GROWTH,
+    LINE_CHANCE_MAX, LINE_FALL_MUL, LINE_PHASE_START, MAX_KEYWORD_SUPPRESSION,
+    SEQ_CHANCE_MAX, SEQ_PHASE_START, SPAWN_INTERVAL_MS,
+} from "../data/fallingTuning";
+import { buildFixedTestSchedule, fallingTestSetId } from "../data/fallingTestSchedule";
 import { useGameBanks } from "../../../shared/api/useGameBanks";
 import ModePickerCard from "../../../shared/assessment/ModePickerCard";
 import {
@@ -46,23 +52,7 @@ const gradientText = {
 };
 
 const GAME_HEIGHT_BASE = 600; // baseline; CSS clamp scales it
-const BASE_FALL_RATE = 7; // % per second at speed=1
 const PB_PREFIX = "fall:best:";
-
-// Difficulty ramp: after this fraction of the game has elapsed, full code lines
-// begin to drop. The chance ramps with continued progress, so the back half of
-// the round is meaningfully harder than the start.
-const LINE_PHASE_START = 0.4;
-const LINE_CHANCE_MAX = 0.35;
-const LINE_CHANCE_GROWTH = 0.7;
-const LINE_FALL_MUL = 0.55;
-const DIFFICULTY_FALL_RAMP = 0.5;
-// Keyword suppression: once line phase begins, keyword spawn probability shrinks
-// linearly, reaching MAX_KEYWORD_SUPPRESSION (85%) at round end so the screen
-// isn't cluttered with keywords while code lines and sequence blocks are active.
-const MAX_KEYWORD_SUPPRESSION = 0.85;
-// Sequence blocks start dropping after SEQ_PHASE_START fraction of the round.
-const SEQ_PHASE_START = 0.65;
 
 // Built-in code-line pool. Used when a challenge doesn't define its own lines.
 const DEFAULT_CODE_LINES = [
@@ -188,6 +178,13 @@ const FallingTypingTest = () => {
     const modeRef = useRef(null);
     const submitScoreRef = useRef(null);
 
+    // Pre/Post-Test: the fixed schedule of what falls and when, how much of it
+    // has dropped, and the set label sent with the score. Null in Practice.
+    const scheduleRef = useRef(null);
+    const scheduleIdxRef = useRef(0);
+    const testSetRef = useRef(null);
+    const [fixedTest, setFixedTest] = useState(false);
+
     // Keep refs in sync with state used by endGame.
     useEffect(() => { scoreRef.current = score; }, [score]);
     useEffect(() => { gameDurationRef.current = gameDuration; }, [gameDuration]);
@@ -279,6 +276,13 @@ const FallingTypingTest = () => {
             // Sequence blocks: arrays of 2–3 lines that must be typed in execution order.
             sequenceBlocks: (c.sequenceBlocks || []).filter((b) => Array.isArray(b) && b.length >= 2),
         };
+
+        scheduleRef.current = c.fixedSchedule
+            ? buildFixedTestSchedule(wordPoolsRef.current, { duration: dur, speed: spd })
+            : null;
+        scheduleIdxRef.current = 0;
+        testSetRef.current = scheduleRef.current ? fallingTestSetId(scheduleRef.current) : null;
+        setFixedTest(!!scheduleRef.current);
 
         setPersonalBest(loadPB(c.challengeId || c.id));
         resetGameState(dur, ml, useL);
@@ -428,6 +432,7 @@ const FallingTypingTest = () => {
             correctCount: stats.wordsCaught,                     // bugs/words cleared correctly
             totalCount: stats.wordsCaught + wordsMissedRef.current, // items seen
             errorCount: stats.wrongTyped + stats.linesMissed,    // wrong fixes + missed lines
+            testSet: testSetRef.current,                         // fixed Pre/Post set; null in Practice
         });
 
         setFinalStats(stats);
@@ -449,6 +454,26 @@ const FallingTypingTest = () => {
         return Math.min(1, Math.max(0, elapsed / Math.max(1, gameDurationRef.current)));
     };
 
+    // Phase banners, each shown once per round.
+    const announceBugPhase = () => {
+        if (bugPhaseStartedRef.current) return;
+        bugPhaseStartedRef.current = true;
+        setBugPhaseAlert(true);
+        setTimeout(() => setBugPhaseAlert(false), 2500);
+    };
+    const announceLinePhase = () => {
+        if (linePhaseStartedRef.current) return;
+        linePhaseStartedRef.current = true;
+        setLinePhaseAlert(true);
+        setTimeout(() => setLinePhaseAlert(false), 2500);
+    };
+    const announceSeqPhase = () => {
+        if (seqPhaseStartedRef.current) return;
+        seqPhaseStartedRef.current = true;
+        setSeqPhaseAlert(true);
+        setTimeout(() => setSeqPhaseAlert(false), 3000);
+    };
+
     const trySpawn = () => {
         const pools = wordPoolsRef.current;
         if ((pools.correct.length + pools.wrong.length) === 0) return;
@@ -457,22 +482,14 @@ const FallingTypingTest = () => {
         const bugPhaseUnlocked = caught >= BUG_PHASE_THRESHOLD;
         const wrongChance = bugInjectionChance(caught);
 
-        if (bugPhaseUnlocked && !bugPhaseStartedRef.current && pools.wrong.length > 0) {
-            bugPhaseStartedRef.current = true;
-            setBugPhaseAlert(true);
-            setTimeout(() => setBugPhaseAlert(false), 2500);
-        }
+        if (bugPhaseUnlocked && pools.wrong.length > 0) announceBugPhase();
 
         const progress = getProgress();
         const linesAvailable = (pools.lines || []).length > 0;
         // Any line (solo or grouped) already in flight?
         const anyLineInFlight = fallingWordsRef.current.some((w) => w.isLine);
 
-        if (linesAvailable && progress >= LINE_PHASE_START && !linePhaseStartedRef.current) {
-            linePhaseStartedRef.current = true;
-            setLinePhaseAlert(true);
-            setTimeout(() => setLinePhaseAlert(false), 2500);
-        }
+        if (linesAvailable && progress >= LINE_PHASE_START) announceLinePhase();
 
         const lineChance = (linesAvailable && progress >= LINE_PHASE_START && !anyLineInFlight)
             ? Math.min(LINE_CHANCE_MAX, (progress - LINE_PHASE_START) * LINE_CHANCE_GROWTH)
@@ -482,7 +499,7 @@ const FallingTypingTest = () => {
             // ── Line / sequence block spawn ───────────────────────────────────
             const seqAvailable = (pools.sequenceBlocks || []).length > 0;
             const seqChance = seqAvailable && progress >= SEQ_PHASE_START
-                ? Math.min(0.45, ((progress - SEQ_PHASE_START) / (1 - SEQ_PHASE_START)) * 0.45)
+                ? Math.min(SEQ_CHANCE_MAX, ((progress - SEQ_PHASE_START) / (1 - SEQ_PHASE_START)) * SEQ_CHANCE_MAX)
                 : 0;
 
             if (Math.random() < seqChance) {
@@ -511,12 +528,7 @@ const FallingTypingTest = () => {
                 }));
 
                 sequenceProgressRef.current[groupId] = 0;
-
-                if (!seqPhaseStartedRef.current) {
-                    seqPhaseStartedRef.current = true;
-                    setSeqPhaseAlert(true);
-                    setTimeout(() => setSeqPhaseAlert(false), 3000);
-                }
+                announceSeqPhase();
 
                 fallingWordsRef.current = [...fallingWordsRef.current, ...newLines];
                 return;
@@ -525,7 +537,7 @@ const FallingTypingTest = () => {
             // ── Single line (possibly buggy) ──────────────────────────────────
             const useBuggyLine = bugPhaseUnlocked &&
                 (pools.buggyLines || []).length > 0 &&
-                Math.random() < 0.30;
+                Math.random() < BUGGY_LINE_CHANCE;
 
             let lineText, lineExpected, lineIsCorrect;
             if (useBuggyLine) {
@@ -578,6 +590,46 @@ const FallingTypingTest = () => {
             ...fallingWordsRef.current,
             { id: wordIdCounter.current++, text: display, expected, x, y: 0, isCorrect: !useWrong },
         ];
+    };
+
+    // Pre/Post-Test: drop every scheduled item whose time has come. The clock is
+    // the round's own (pause-aware), so the same item appears at the same moment
+    // of the round for every student, whatever they have typed.
+    const spawnScheduled = () => {
+        const schedule = scheduleRef.current;
+        const elapsed = (performance.now() - gameStartedAtRef.current - pausedAccumRef.current) / 1000;
+        while (scheduleIdxRef.current < schedule.length && schedule[scheduleIdxRef.current].at <= elapsed) {
+            const ev = schedule[scheduleIdxRef.current++];
+            if (ev.kind === "sequence") {
+                const groupId = `g${wordIdCounter.current}`;
+                const newLines = ev.lines.map((line, i) => ({
+                    id: wordIdCounter.current++,
+                    text: line.text,
+                    expected: line.expected,
+                    x: ev.xs[i],
+                    y: 0,
+                    isCorrect: line.isCorrect,
+                    isLine: true,
+                    groupId,
+                    seqOrder: i,
+                    seqTotal: ev.lines.length,
+                }));
+                sequenceProgressRef.current[groupId] = 0;
+                announceLinePhase();
+                announceSeqPhase();
+                fallingWordsRef.current = [...fallingWordsRef.current, ...newLines];
+                continue;
+            }
+            if (ev.kind === "line") announceLinePhase();
+            if (!ev.isCorrect) announceBugPhase();
+            fallingWordsRef.current = [
+                ...fallingWordsRef.current,
+                {
+                    id: wordIdCounter.current++, text: ev.text, expected: ev.expected,
+                    x: ev.x, y: 0, isCorrect: ev.isCorrect, isLine: ev.kind === "line",
+                },
+            ];
+        }
     };
 
     // ─── Catch / penalize ─────────────────────────────────────────────────────
@@ -760,9 +812,11 @@ const FallingTypingTest = () => {
                 const progress = getProgress();
                 const difficultyMul = 1 + progress * DIFFICULTY_FALL_RAMP;
 
-                // Spawn
-                const spawnIntervalMs = (1800 / speedRef.current) / difficultyMul;
-                if (now - lastSpawnRef.current > spawnIntervalMs) {
+                // Spawn: Pre/Post-Test from the fixed schedule, Practice live.
+                const spawnIntervalMs = (SPAWN_INTERVAL_MS / speedRef.current) / difficultyMul;
+                if (scheduleRef.current) {
+                    spawnScheduled();
+                } else if (now - lastSpawnRef.current > spawnIntervalMs) {
                     trySpawn();
                     lastSpawnRef.current = now;
                 }
@@ -796,11 +850,13 @@ const FallingTypingTest = () => {
                 fallingWordsRef.current = updated;
                 setFallingWords(updated);
                 if (livesLostThisFrame > 0) {
-                    livesRef.current -= livesLostThisFrame;
+                    livesRef.current = Math.max(0, livesRef.current - livesLostThisFrame);
                     setLives(livesRef.current);
                     setStreak(0);
                     triggerFlash("#FF6B6B");
-                    if (livesRef.current <= 0) {
+                    // A test runs the full timer so every student sees the
+                    // whole schedule; only Practice ends when the lives do.
+                    if (livesRef.current <= 0 && !scheduleRef.current) {
                         endGame();
                         return;
                     }
@@ -1118,6 +1174,11 @@ const FallingTypingTest = () => {
                                     )
                                 )}
                             </Stack>
+                            {fixedTest && lives <= 0 && (
+                                <Typography variant="caption" sx={{ display: "block", mt: 0.5, color: "text.secondary" }}>
+                                    Out of lives — the test keeps going until time runs out.
+                                </Typography>
+                            )}
                         </CardContent>
                     </Card>
                 )}
@@ -1629,7 +1690,8 @@ const FallingTypingTest = () => {
                         game={GAME.FALLING}
                         onPick={onPickMode}
                         title="Falling Code — pick a mode"
-                        subtitle="Practice has a wider, easier word pool and 5 lives. Pre/Post-Test use a sealed bank, 3 lives, and a tighter timer."
+                        subtitle="Practice has a wider, easier word pool and 5 lives. Pre/Post-Test use a sealed bank, 3 lives and a 60-second timer, and drop the same items at the same moments for everyone. A test always runs the full 60 seconds, even if your lives run out."
+                        ready={!bugTemplates.loading}
                     />
                 )}
                 {view === "picker" && renderPicker()}

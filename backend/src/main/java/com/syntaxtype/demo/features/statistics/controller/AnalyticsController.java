@@ -25,8 +25,10 @@ import org.springframework.web.bind.annotation.RestController;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @RestController
@@ -121,7 +123,7 @@ public class AnalyticsController {
         StringBuilder csv = new StringBuilder();
         csv.append("Game,Name,Username,Section,Pre Score,Post Score,"
                 + "Pre Accuracy (%),Post Accuracy (%),Accuracy Improvement (pp),"
-                + "Pre Attempts,Post Attempts\n");
+                + "Pre Attempts,Post Attempts,Pre Test Set,Post Test Set\n");
 
         for (AnalyticsProgressDTO game : buildProgress()) {
             for (AnalyticsProgressDTO.StudentRow r : game.getRows()) {
@@ -135,7 +137,9 @@ public class AnalyticsController {
                 csv.append(r.getPostPercent() != null ? r.getPostPercent() : "").append(',');
                 csv.append(r.getImprovementPercent() != null ? r.getImprovementPercent() : "").append(',');
                 csv.append(r.getPreAttempts()).append(',');
-                csv.append(r.getPostAttempts()).append('\n');
+                csv.append(r.getPostAttempts()).append(',');
+                csv.append(csv(r.getPreTestSet())).append(',');
+                csv.append(csv(r.getPostTestSet())).append('\n');
             }
         }
 
@@ -171,7 +175,7 @@ public class AnalyticsController {
 
         StringBuilder csv = new StringBuilder();
         csv.append("Game,Name,Username,Section,Mode,Session,Submitted At,"
-                + "Position,Drill Id,Topic,Difficulty,Cleared,Time (ms),Misses,Error Category\n");
+                + "Position,Drill Id,Topic,Difficulty,Cleared,Time (ms),Misses,Error Category,Test Set\n");
 
         for (DrillAttempt d : attempts) {
             Score s = d.getScore();
@@ -193,7 +197,8 @@ public class AnalyticsController {
             csv.append(d.isCleared() ? "yes" : "no").append(',');
             csv.append(d.getTimeMs()).append(',');
             csv.append(d.getMisses()).append(',');
-            csv.append(csv(d.getErrorCategory())).append('\n');
+            csv.append(csv(d.getErrorCategory())).append(',');
+            csv.append(csv(s.getTestSet())).append('\n');
         }
 
         return csvResponse(csv.toString(), "drill_attempts.csv");
@@ -226,11 +231,13 @@ public class AnalyticsController {
                 agg.preScore = Math.max(agg.preScore, s.getScore());
                 agg.prePercent = Math.max(agg.prePercent, s.getAccuracy());
                 agg.hasPre = true;
+                if (s.getTestSet() != null) agg.preSets.add(s.getTestSet());
             } else { // POST_TEST (query only returns PRE/POST)
                 agg.postAttempts++;
                 agg.postScore = Math.max(agg.postScore, s.getScore());
                 agg.postPercent = Math.max(agg.postPercent, s.getAccuracy());
                 agg.hasPost = true;
+                if (s.getTestSet() != null) agg.postSets.add(s.getTestSet());
             }
         }
 
@@ -258,6 +265,8 @@ public class AnalyticsController {
                         .improvementPercent(imp)
                         .preAttempts(a.preAttempts)
                         .postAttempts(a.postAttempts)
+                        .preTestSet(String.join(" | ", a.preSets))
+                        .postTestSet(String.join(" | ", a.postSets))
                         .build());
 
                 if (a.hasPre && a.hasPost) {
@@ -289,6 +298,8 @@ public class AnalyticsController {
     private static class Agg {
         boolean hasPre, hasPost;
         int preScore, postScore, prePercent, postPercent, preAttempts, postAttempts;
+        final Set<String> preSets = new LinkedHashSet<>();
+        final Set<String> postSets = new LinkedHashSet<>();
     }
 
     private Map<Long, Long> badgeCountsByUserId() {

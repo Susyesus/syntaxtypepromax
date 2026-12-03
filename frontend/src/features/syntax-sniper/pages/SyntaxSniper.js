@@ -9,6 +9,10 @@ import RestartAltIcon from "@mui/icons-material/RestartAlt";
 import EmojiEventsIcon from "@mui/icons-material/EmojiEvents";
 import TrendingUpIcon from "@mui/icons-material/TrendingUp";
 import { practiceBank, testBank } from "../data/syntaxSniperDrills";
+import {
+    buildSniperSession, sniperTestSetId, PRACTICE_SESSION_LENGTH,
+} from "../data/sniperSession";
+import { isTestMode } from "../../../shared/assessment/testSets";
 import { useGameBanks } from "../../../shared/api/useGameBanks";
 import ModePickerCard from "../../../shared/assessment/ModePickerCard";
 import {
@@ -20,31 +24,12 @@ import { useScoreSubmission } from "../../../shared/hooks/useScoreSubmission";
  * Syntax Sniper — fill-in-the-blank speedrun.
  *
  * Flow: mode picker → shuffled session of drills → results screen.
- * Mode determines (a) which drill bank we pull from, (b) whether attempts are
- * limited, and (c) the remarks tier shown at the end. The deck is shuffled per
- * session so question order is non-deterministic and difficulty is mixed.
+ * Mode determines (a) which drills are played (see sniperSession.js: Practice
+ * draws 6 at random, Pre/Post-Test play the same fixed set for everyone),
+ * (b) whether attempts are limited, and (c) the remarks tier shown at the end.
  */
 
 const PER_DRILL_SECONDS = 25;
-const SESSION_LENGTH = 6; // drills per session — keeps a Pre/Post run digestible
-
-// Fisher-Yates — returns a shuffled copy.
-const shuffled = (arr) => {
-    const out = arr.slice();
-    for (let i = out.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [out[i], out[j]] = [out[j], out[i]];
-    }
-    return out;
-};
-
-// `banks` comes from useGameBanks: faculty-authored drills when the database
-// holds a full bank, the built-in bank otherwise (Objective 4.2).
-const buildSession = (mode, banks) => {
-    const bank = mode === MODE.PRACTICE ? banks.practice : banks.test;
-    const deck = shuffled(bank).slice(0, Math.min(SESSION_LENGTH, bank.length));
-    return deck;
-};
 
 function buildSegments(drill) {
     const segs = [];
@@ -106,7 +91,9 @@ export default function SyntaxSniper() {
     // bank otherwise (Objective 4.2). Returns the built-in bank synchronously on
     // first render, so a session started before the fetch resolves is still a
     // real one rather than an empty deck recorded as a score.
-    const banks = useGameBanks("SNIPER", "DRILL", practiceBank, testBank, SESSION_LENGTH);
+    const banks = useGameBanks("SNIPER", "DRILL", practiceBank, testBank, PRACTICE_SESSION_LENGTH);
+    // Label of the fixed set a Pre/Post-Test round played; null in Practice.
+    const testSetRef = useRef(null);
 
     const activeRef = useRef(active);
     const filledRef = useRef(filled);
@@ -141,10 +128,16 @@ export default function SyntaxSniper() {
     useEffect(() => { completedDrillsRef.current = completedDrills; }, [completedDrills]);
     useEffect(() => { missesRef.current = misses; }, [misses]);
 
+    const startSession = (m) => {
+        const deck = buildSniperSession(m, banks);
+        testSetRef.current = isTestMode(m) ? sniperTestSetId(deck) : null;
+        return deck;
+    };
+
     const onPickMode = (m) => {
         if (!canStartMode(GAME.SNIPER, m)) return;
         setMode(m);
-        const deck = buildSession(m, banks);
+        const deck = startSession(m);
         setSession(deck);
         setScore(0);
         setMisses(0);
@@ -174,7 +167,7 @@ export default function SyntaxSniper() {
         // Replays start a new round, so they are held to the same limits as
         // the mode picker — Practice included, now that it has a cap.
         if (!mode || !canStartMode(GAME.SNIPER, mode)) return;
-        const deck = buildSession(mode, banks);
+        const deck = startSession(mode);
         setSession(deck);
         setScore(0);
         setMisses(0);
@@ -308,6 +301,7 @@ export default function SyntaxSniper() {
             totalCount: sessionRef.current.length, // drills presented
             errorCount: missesRef.current,     // wrong keystrokes
             drills: drillLogRef.current,       // per-drill detail (Objective 2.3)
+            testSet: testSetRef.current,       // fixed Pre/Post set; null in Practice
         });
         setView("done");
     };
@@ -369,7 +363,8 @@ export default function SyntaxSniper() {
                         game={GAME.SNIPER}
                         onPick={onPickMode}
                         title="Syntax Sniper — pick a mode"
-                        subtitle="Practice uses an open drill bank; Pre-Test and Post-Test pull from a separate, sealed bank."
+                        subtitle="Practice draws 6 drills from an open bank. Pre-Test and Post-Test give everyone the same 20 drills from a separate, sealed bank, in shuffled order."
+                        ready={!banks.loading}
                     />
                 )}
 

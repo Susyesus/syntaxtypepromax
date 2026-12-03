@@ -64,4 +64,10 @@ public class ScoreSubmissionRequest {
      * session.
      */
     private java.util.List<DrillAttemptRequest> drills;
+
+    /**
+     * Label of the fixed Pre-Test/Post-Test question set the session played,
+     * e.g. "sniper-1a2b3c4d". Optional; kept only for PRE_TEST and POST_TEST.
+     */
+    private String testSet;
 }
