@@ -171,8 +171,8 @@ describe("mode order: Pre-Test, then N Practice rounds, then Post-Test", () => {
     const rows = (challengeType, mode, times) =>
         Array.from({ length: times }, () => score(challengeType, mode));
 
-    test("the required number of practice rounds is 20", () => {
-        expect(N).toBe(20);
+    test("the required number of practice rounds is 10, as SRS v3.0 sets", () => {
+        expect(N).toBe(10);
     });
 
     test("a new student can start only the Pre-Test", () => {
