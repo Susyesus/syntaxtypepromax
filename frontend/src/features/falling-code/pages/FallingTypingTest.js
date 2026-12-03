@@ -16,6 +16,7 @@ import ModePickerCard from "../../../shared/assessment/ModePickerCard";
 import {
     MODE, GAME, MODE_META, canStartMode, recordAttempt, getHighLow, getRemark, nextStepMessage,
 } from "../../../shared/assessment/modes";
+import { sessionCounts, sessionSeconds } from "../../../shared/assessment/sessionCounts";
 import {
     Box,
     Card,
@@ -129,7 +130,6 @@ const FallingTypingTest = () => {
 
     // Final stats
     const [finalStats, setFinalStats] = useState(null);
-    const [showSubmitButton, setShowSubmitButton] = useState(false);
 
     // Refs (animation + counters)
     const fallingWordsRef = useRef([]);
@@ -145,7 +145,7 @@ const FallingTypingTest = () => {
     const totalCharsRef = useRef(0);
     const wordsCaughtRef = useRef(0);
     const wordsMissedRef = useRef(0);
-    const wrongWordsTypedRef = useRef(0);
+    const bugsFixedRef = useRef(0);
     const bugPhaseStartedRef = useRef(false);
     const linePhaseStartedRef = useRef(false);
     const seqPhaseStartedRef = useRef(false);
@@ -191,7 +191,7 @@ const FallingTypingTest = () => {
     useEffect(() => { selectedChallengeRef.current = selectedChallenge; }, [selectedChallenge]);
     useEffect(() => { modeRef.current = mode; }, [mode]);
 
-    const { submitScore, isSubmitting, submitMessage, submitSuccess, snackbarOpen, setSnackbarOpen } =
+    const { submitScore, submitMessage, submitSuccess, snackbarOpen, setSnackbarOpen } =
         useScoreSubmission();
 
     // Must come after submitScore is declared.
@@ -337,7 +337,6 @@ const FallingTypingTest = () => {
         setActiveWordId(null);
         setFlash(null);
         setFinalStats(null);
-        setShowSubmitButton(false);
 
         fallingWordsRef.current = [];
         wordIdCounter.current = 0;
@@ -351,7 +350,7 @@ const FallingTypingTest = () => {
         totalCharsRef.current = 0;
         wordsCaughtRef.current = 0;
         wordsMissedRef.current = 0;
-        wrongWordsTypedRef.current = 0;
+        bugsFixedRef.current = 0;
         bugPhaseStartedRef.current = false;
         setBugPhaseAlert(false);
         linePhaseStartedRef.current = false;
@@ -369,6 +368,9 @@ const FallingTypingTest = () => {
         gameOverRef.current = false;
     };
 
+    // Milliseconds of play so far, pauses excluded.
+    const playedMs = () => performance.now() - gameStartedAtRef.current - pausedAccumRef.current;
+
     // ─── Game over ────────────────────────────────────────────────────────────
     const endGame = useCallback(() => {
         if (gameOverRef.current) return;
@@ -376,7 +378,10 @@ const FallingTypingTest = () => {
         if (animationRef.current) cancelAnimationFrame(animationRef.current);
 
         const totalCorrect = wordsCaughtRef.current;
-        const elapsedSec = Math.max(1, gameDurationRef.current);
+        // The time actually played: the full timer, or less when a Practice
+        // round ends early on lives. WPM used the full timer even then.
+        const roundMs = Math.min(gameDurationRef.current * 1000, playedMs());
+        const elapsedSec = Math.max(1, roundMs / 1000);
         const charsTyped = totalCharsRef.current;
         const wpm = Math.round((charsTyped / 5) / (elapsedSec / 60));
         const accuracy = totalCharsRef.current > 0
@@ -388,7 +393,7 @@ const FallingTypingTest = () => {
             accuracy,
             wordsCaught: totalCorrect,
             wordsMissed: wordsMissedRef.current,
-            wrongTyped: wrongWordsTypedRef.current,
+            bugsFixed: bugsFixedRef.current,
             bestStreak: bestStreakRef.current,
             linesCaught: linesCaughtRef.current,
             linesMissed: linesMissedRef.current,
@@ -429,14 +434,12 @@ const FallingTypingTest = () => {
             accuracy: stats.accuracy,
             score: stats.score,
             modeType: m,                                        // PRE_TEST / PRACTICE / POST_TEST / null
-            correctCount: stats.wordsCaught,                     // bugs/words cleared correctly
-            totalCount: stats.wordsCaught + wordsMissedRef.current, // items seen
-            errorCount: stats.wrongTyped + stats.linesMissed,    // wrong fixes + missed lines
+            ...sessionCounts(stats.wordsCaught, stats.wordsMissed), // items cleared, missed
+            timeSpent: sessionSeconds(roundMs),
             testSet: testSetRef.current,                         // fixed Pre/Post set; null in Practice
         });
 
         setFinalStats(stats);
-        setShowSubmitButton(false);
         setView("gameover");
     }, []);
 
@@ -450,7 +453,7 @@ const FallingTypingTest = () => {
 
     // Elapsed-time progress in [0, 1] — used to ramp difficulty.
     const getProgress = () => {
-        const elapsed = (performance.now() - gameStartedAtRef.current - pausedAccumRef.current) / 1000;
+        const elapsed = playedMs() / 1000;
         return Math.min(1, Math.max(0, elapsed / Math.max(1, gameDurationRef.current)));
     };
 
@@ -597,7 +600,7 @@ const FallingTypingTest = () => {
     // of the round for every student, whatever they have typed.
     const spawnScheduled = () => {
         const schedule = scheduleRef.current;
-        const elapsed = (performance.now() - gameStartedAtRef.current - pausedAccumRef.current) / 1000;
+        const elapsed = playedMs() / 1000;
         while (scheduleIdxRef.current < schedule.length && schedule[scheduleIdxRef.current].at <= elapsed) {
             const ev = schedule[scheduleIdxRef.current++];
             if (ev.kind === "sequence") {
@@ -650,7 +653,7 @@ const FallingTypingTest = () => {
         setScore((s) => s + points);
         wordsCaughtRef.current += 1;
         if (word.isLine) linesCaughtRef.current += 1;
-        if (!word.isCorrect) wrongWordsTypedRef.current += 1;
+        if (!word.isCorrect) bugsFixedRef.current += 1;
         // Advance this group's sequence so the next line becomes interactive.
         if (word.groupId != null) {
             const next = (sequenceProgressRef.current[word.groupId] ?? 0) + 1;
@@ -878,8 +881,7 @@ const FallingTypingTest = () => {
         const interval = setInterval(() => {
             if (gameOverRef.current) return;
             if (isPausedRef.current) return;
-            const elapsedMs = performance.now() - gameStartedAtRef.current - pausedAccumRef.current;
-            const remaining = Math.max(0, Math.ceil(gameDurationRef.current - elapsedMs / 1000));
+            const remaining = Math.max(0, Math.ceil(gameDurationRef.current - playedMs() / 1000));
             setTimeLeft(remaining);
             if (remaining <= 0) {
                 endGame();
@@ -894,17 +896,6 @@ const FallingTypingTest = () => {
         const t = setTimeout(() => setFlash(null), 250);
         return () => clearTimeout(t);
     }, [flash]);
-
-    // ─── Submit score ─────────────────────────────────────────────────────────
-    const handleSubmitScore = async () => {
-        if (!finalStats) return;
-        const ok = await submitScore("FALLING_WORDS", {
-            wpm: finalStats.wpm,
-            accuracy: finalStats.accuracy,
-            score: finalStats.score,
-        });
-        if (ok) setShowSubmitButton(false);
-    };
 
     // ─── Render: word in game area ────────────────────────────────────────────
     const SEQ_BADGES = ["①", "②", "③"];
@@ -1554,7 +1545,7 @@ const FallingTypingTest = () => {
                                 { label: "Caught", value: finalStats.wordsCaught, color: "#7BE093" },
                                 { label: "Missed", value: finalStats.wordsMissed, color: "#9B2E54" },
                                 { label: "Lines Cleared", value: finalStats.linesCaught, color: "#A78BFA" },
-                                { label: "Traps Hit", value: finalStats.wrongTyped, color: "#FF6B6B" },
+                                { label: "Bugs Fixed", value: finalStats.bugsFixed, color: "#FFC700" },
                                 { label: "Prev Best", value: personalBest?.score ?? "—", color: "#7C2D54" },
                             ].map((s) => (
                                 <Box key={s.label} sx={{ textAlign: "center" }}>
@@ -1569,18 +1560,6 @@ const FallingTypingTest = () => {
                         </Box>
 
                         <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
-                            {showSubmitButton && (
-                                <Button
-                                    variant="contained"
-                                    color="primary"
-                                    size="large"
-                                    onClick={handleSubmitScore}
-                                    disabled={isSubmitting}
-                                    startIcon={isSubmitting ? <CircularProgress size={18} color="inherit" /> : <EmojiEventsIcon />}
-                                >
-                                    {isSubmitting ? "Submitting…" : "Submit to Leaderboard"}
-                                </Button>
-                            )}
                             <Button
                                 variant="outlined" color="primary" size="large"
                                 startIcon={<RestartAltIcon />}
