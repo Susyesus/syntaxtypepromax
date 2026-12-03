@@ -7,6 +7,7 @@ import com.syntaxtype.demo.core.security.CustomUserDetails;
 import com.syntaxtype.demo.features.lesson.repository.DrillAttemptRepository;
 import com.syntaxtype.demo.features.lesson.repository.ScoreRepository;
 import com.syntaxtype.demo.features.lesson.service.ScoreService;
+import com.syntaxtype.demo.features.lesson.entity.BugMisses;
 import com.syntaxtype.demo.features.lesson.entity.DrillAttempt;
 import com.syntaxtype.demo.features.statistics.dto.DrillAttemptRequest;
 import com.syntaxtype.demo.features.statistics.service.AchievementEvaluatorService;
@@ -98,7 +99,7 @@ public class ScoreController {
      * Submit a game score with category.
      * Saves to Score table always, updates Leaderboard only if new score is better.
      *
-     * @param category The game category (TYPING_TESTS, FALLING_WORDS, GALAXY, GRID, etc.)
+     * @param category The game category (BUG_SMASHER, SYNTAX_SAVER, CODE_CHALLENGES, etc.)
      * @param request The score submission data
      * @param userDetails The authenticated user from JWT
      * @return LeaderboardUpdateResult with success, isNewBest, and rank
@@ -147,6 +148,7 @@ public class ScoreController {
         score.setTotalCount(total);
         score.setErrorCount(errors);
         score.setTestSet(acceptedTestSet(request.getModeType(), request.getTestSet()));
+        score.setBugMisses(categoryEnum == Category.BUG_SMASHER ? BugMisses.from(request.getBugMisses()) : null);
         score.setSubmittedAt(LocalDateTime.now());
         score.setUser(user);
         Score savedScore = scoreService.saveScore(score);
@@ -164,7 +166,7 @@ public class ScoreController {
         LeaderboardUpdateResult result = isPractice
                 ? LeaderboardUpdateResult.builder().success(true).isNewBest(false).rank(null).build()
                 : leaderboardService.updateLeaderboardIfBetter(
-                        username, categoryEnum, wpm, accuracy, rawScore);
+                        username, categoryEnum.leaderboardBoard(), wpm, accuracy, rawScore);
 
         // Update all cumulative stats (WPM, accuracy, tests taken, time, XP, errors) in one write
         userStatisticsService.recordSession(

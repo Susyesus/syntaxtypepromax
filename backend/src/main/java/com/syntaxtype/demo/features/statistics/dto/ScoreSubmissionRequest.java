@@ -72,4 +72,11 @@ public class ScoreSubmissionRequest {
      * e.g. "sniper-1a2b3c4d". Optional; kept only for PRE_TEST and POST_TEST.
      */
     private String testSet;
+
+    /**
+     * Bug Smasher only: bugs missed this session by error category, keyed by
+     * the banks' tags, e.g. {"missing-terminator": 2, "other": 0}. Optional;
+     * ignored for every other category. See BugMisses.
+     */
+    private java.util.Map<String, Integer> bugMisses;
 }
