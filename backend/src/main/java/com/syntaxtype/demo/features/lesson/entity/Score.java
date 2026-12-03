@@ -23,10 +23,10 @@ public class Score {
     // accuracy: 0-100 percentage for this session.
     // modeType: PRE_TEST / PRACTICE / POST_TEST (null for non-assessment plays)
     //   — lets faculty compute pre-test → post-test improvement per game.
-    // correctCount/totalCount/errorCount: per-objective tallies, e.g. prompts
-    //   answered correctly (Translation Terminal), blanks filled (Syntax Sniper),
-    //   bugs fixed vs seen (Bug Smasher). Enables error-detection / recall /
-    //   punctuation accuracy reporting beyond the raw game score.
+    // correctCount/totalCount/errorCount: units right, right + wrong, and wrong,
+    //   in one unit per game: keystrokes (Syntax Sniper), prompts (Translation
+    //   Terminal), falling items (Falling Code). Rows saved before December 2026
+    //   used other units, e.g. Syntax Sniper's correct/total counted drills.
     // columnDefinition gives a DB default so ddl-auto=update can ADD these
     // columns to the existing (non-empty) scores table without failing on the
     // NOT NULL constraint — existing rows backfill to 0.

@@ -18,6 +18,7 @@ import {
     promptsForEnemy, testHitDamage,
 } from "../data/translationTestRun";
 import { shuffledWith } from "../../../shared/assessment/testSets";
+import { sessionCounts, sessionSeconds } from "../../../shared/assessment/sessionCounts";
 import { useGameBanks } from "../../../shared/api/useGameBanks";
 import { tokensEqual } from "../../../shared/utils/codeCompare";
 import ModePickerCard from "../../../shared/assessment/ModePickerCard";
@@ -80,6 +81,19 @@ export default function TranslationTerminal() {
     const [enemiesDefeated, setEnemiesDefeated] = useState(0);
     const testRunRef = useRef(null);
     const testPosRef = useRef(0);
+    // Time on task (SDD 3.1.4): each prompt runs from when it appears to when
+    // it is answered or times out, and the run's time is the sum of those.
+    const answerMsRef = useRef(0);
+    const promptShownAtRef = useRef(0);
+    const startRunClock = () => {
+        answerMsRef.current = 0;
+        promptShownAtRef.current = Date.now();
+    };
+    const clockPrompt = () => {
+        const now = Date.now();
+        answerMsRef.current += Math.max(0, now - promptShownAtRef.current);
+        promptShownAtRef.current = now;
+    };
 
     const navigate = useNavigate();
     const { submitScore, submitSuccess, submitMessage, snackbarOpen, setSnackbarOpen } = useScoreSubmission();
@@ -147,6 +161,7 @@ export default function TranslationTerminal() {
         setAnswer("");
         setTime(ROUND_SECONDS);
         setView("combat");
+        startRunClock();
         setTimeout(() => inputRef.current?.focus(), 50);
     };
 
@@ -214,6 +229,7 @@ export default function TranslationTerminal() {
         setAnswer("");
         setTime(ROUND_SECONDS);
         setView("combat");
+        startRunClock();
         setTimeout(() => inputRef.current?.focus(), 50);
     };
 
@@ -259,6 +275,7 @@ export default function TranslationTerminal() {
 
     const onMiss = (timeout) => {
         if (viewRef.current !== "combat") return;
+        clockPrompt();
         const dmg = enemy.attack;
         setFlash("miss");
         setTimeout(() => setFlash(null), 300);
@@ -315,6 +332,7 @@ export default function TranslationTerminal() {
         if (view !== "combat" || !prompt) return;
         const run = testRunRef.current;
         if (run && tokensEqual(prompt.solution, answer)) {
+            clockPrompt();
             const pos = testPosRef.current;
             const idx = enemyIndexAt(pos, run.perEnemy, enemies.length);
             const dmg = testHitDamage(enemies[idx], promptsForEnemy(idx, run.prompts.length, run.perEnemy));
@@ -330,6 +348,7 @@ export default function TranslationTerminal() {
             return;
         }
         if (tokensEqual(prompt.solution, answer)) {
+            clockPrompt();
             const newCombo = combo + 1;
             const multiplier = 1 + Math.floor(newCombo / 3);
             const dmg = prompt.damage * multiplier;
@@ -381,9 +400,8 @@ export default function TranslationTerminal() {
             submitScore("CODE_CHALLENGES", {
                 score, accuracy: percent, wpm: 0,
                 modeType: mode,                              // PRE_TEST / PRACTICE / POST_TEST
-                correctCount: promptsCorrect,                // C code recalled correctly
-                totalCount: promptsAnswered,                 // prompts attempted
-                errorCount: promptsAnswered - promptsCorrect, // recall misses
+                ...sessionCounts(promptsCorrect, promptsAnswered - promptsCorrect), // prompts
+                timeSpent: sessionSeconds(answerMsRef.current),
                 testSet: testRunRef.current?.setId ?? null,  // fixed Pre/Post set; null in Practice
             });
             setRecorded(true);

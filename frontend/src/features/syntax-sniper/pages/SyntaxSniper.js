@@ -13,6 +13,7 @@ import {
     buildSniperSession, sniperTestSetId, PRACTICE_SESSION_LENGTH,
 } from "../data/sniperSession";
 import { isTestMode } from "../../../shared/assessment/testSets";
+import { sessionCounts, sessionSeconds } from "../../../shared/assessment/sessionCounts";
 import { useGameBanks } from "../../../shared/api/useGameBanks";
 import ModePickerCard from "../../../shared/assessment/ModePickerCard";
 import {
@@ -83,6 +84,8 @@ export default function SyntaxSniper() {
     const [misses, setMisses] = useState(0);
     const [completedDrills, setCompletedDrills] = useState(0);
     const [shake, setShake] = useState(false);
+    // The session's keystroke counts, set when it ends, for the results screen.
+    const [finalCounts, setFinalCounts] = useState(null);
 
     const drill = session[drillIdx];
     const segments = useMemo(() => (drill ? buildSegments(drill) : []), [drill]);
@@ -108,25 +111,27 @@ export default function SyntaxSniper() {
     useEffect(() => { sessionRef.current = session; }, [session]);
     useEffect(() => { timeLeftRef.current = timeLeft; }, [timeLeft]);
 
-    // These four are read inside finalise which is captured in a stale closure
+    // These three are read inside finalise which is captured in a stale closure
     // (keyboard handler has [] deps). Without refs, finalise always sees the
     // initial values: mode=null (skips recordAttempt), score=0, etc.
     const modeRef = useRef(mode);
     const scoreRef = useRef(score);
     const completedDrillsRef = useRef(completedDrills);
-    const missesRef = useRef(misses);
 
     // Per-drill log for Objective 2.3. Kept in refs, not state, for the same
-    // reason as the four above: advanceDrill and finalise are reached from the
+    // reason as the three above: advanceDrill and finalise are reached from the
     // keyboard handler's stale closure, and a state value read there would be
     // the initial one — which would silently log an empty session.
     const drillLogRef = useRef([]);
     const drillStartRef = useRef(0);
     const drillMissesRef = useRef(0);
+    // Right and wrong keystrokes this session (SDD 3.1.7). Counted in the
+    // handler itself: the last right key ends the session in the same event,
+    // before a state update or a ref-syncing effect could catch up.
+    const keysRef = useRef({ right: 0, wrong: 0 });
     useEffect(() => { modeRef.current = mode; }, [mode]);
     useEffect(() => { scoreRef.current = score; }, [score]);
     useEffect(() => { completedDrillsRef.current = completedDrills; }, [completedDrills]);
-    useEffect(() => { missesRef.current = misses; }, [misses]);
 
     const startSession = (m) => {
         const deck = buildSniperSession(m, banks);
@@ -143,6 +148,7 @@ export default function SyntaxSniper() {
         setMisses(0);
         setCompletedDrills(0);
         drillLogRef.current = [];
+        keysRef.current = { right: 0, wrong: 0 };
         startDrillIn(deck, 0);
     };
 
@@ -173,6 +179,7 @@ export default function SyntaxSniper() {
         setMisses(0);
         setCompletedDrills(0);
         drillLogRef.current = [];
+        keysRef.current = { right: 0, wrong: 0 };
         startDrillIn(deck, 0);
     };
 
@@ -214,6 +221,7 @@ export default function SyntaxSniper() {
 
             e.preventDefault();
             if (e.key === expected) {
+                keysRef.current.right += 1;
                 const next = [...filledRef.current];
                 next[idx] = e.key;
                 setFilled(next);
@@ -224,6 +232,7 @@ export default function SyntaxSniper() {
                     setActive(idx + 1);
                 }
             } else {
+                keysRef.current.wrong += 1;
                 setMisses((m) => m + 1);
                 drillMissesRef.current += 1;
                 setTimeLeft((t) => Math.max(0, t - 0.5));
@@ -276,7 +285,7 @@ export default function SyntaxSniper() {
         const totalScore = scoreRef.current + pendingBonus;
         const drillsCleared = completedDrillsRef.current + (pendingBonus > 0 ? 1 : 0);
         const totalBlanks = sessionRef.current.reduce((sum, d) => sum + d.answers.length, 0);
-        const hits = Math.round(totalScore - (drillsCleared * 50)) / 10;
+        const counts = sessionCounts(keysRef.current.right, keysRef.current.wrong);
         const percent = sessionRef.current.length === 0
             ? 0
             : Math.round((drillsCleared / sessionRef.current.length) * 100);
@@ -285,11 +294,11 @@ export default function SyntaxSniper() {
             recordAttempt(GAME.SNIPER, modeRef.current, {
                 score: totalScore,
                 percent,
-                misses: missesRef.current,
+                misses: counts.errorCount,
                 drillsCleared,
                 totalDrills: sessionRef.current.length,
                 totalBlanks,
-                hits,
+                hits: counts.correctCount,
             });
         }
         submitScore("SYNTAX_SAVER", {
@@ -297,20 +306,20 @@ export default function SyntaxSniper() {
             accuracy: percent,
             wpm: 0,
             modeType: modeRef.current,        // PRE_TEST / PRACTICE / POST_TEST
-            correctCount: drillsCleared,       // drills cleared correctly
-            totalCount: sessionRef.current.length, // drills presented
-            errorCount: missesRef.current,     // wrong keystrokes
+            ...counts,                         // keystrokes: right, right + wrong, wrong
+            timeSpent: sessionSeconds(drillLogRef.current.reduce((ms, d) => ms + d.timeMs, 0)),
             drills: drillLogRef.current,       // per-drill detail (Objective 2.3)
             testSet: testSetRef.current,       // fixed Pre/Post set; null in Practice
         });
+        setFinalCounts(counts);
         setView("done");
     };
 
-    const accuracy = useMemo(() => {
-        const hits = score / 10;
-        const total = hits + misses;
-        return total === 0 ? 100 : Math.round((hits / total) * 100);
-    }, [score, misses]);
+    // Keystroke accuracy. It used to be derived from the score, which also
+    // holds the time bonuses, so it overstated the right keystrokes.
+    const accuracy = !finalCounts || finalCounts.totalCount === 0
+        ? 100
+        : Math.round((finalCounts.correctCount / finalCounts.totalCount) * 100);
 
     const stats = mode ? getHighLow(GAME.SNIPER, mode) : { highest: null, lowest: null, count: 0 };
     const remarkPercent = session.length === 0 ? 0 : Math.round((completedDrills / session.length) * 100);
