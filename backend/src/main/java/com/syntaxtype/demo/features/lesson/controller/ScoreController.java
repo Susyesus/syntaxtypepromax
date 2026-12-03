@@ -26,6 +26,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 @RestController
 @RequestMapping("/api/scores")
@@ -33,11 +34,18 @@ public class ScoreController {
 
     /**
      * Upper bound on per-drill rows accepted in one submission (Objective 2.3).
-     * A session is six drills; the ceiling is generous enough for any future
-     * bank and low enough that a crafted request cannot write unbounded rows
-     * into the table the study reads.
+     * A session is 6 drills in Practice and 20 in a Pre/Post-Test; the ceiling
+     * is generous enough for any future bank and low enough that a crafted
+     * request cannot write unbounded rows into the table the study reads.
      */
     private static final int MAX_DRILLS_PER_SUBMISSION = 200;
+
+    /**
+     * The shape of the set labels the games send: lowercase letters, digits and
+     * hyphens, starting with a letter. The leading letter also stops a value
+     * from being read as a formula when the CSV exports open in a spreadsheet.
+     */
+    private static final Pattern TEST_SET_LABEL = Pattern.compile("^[a-z][a-z0-9-]{0,63}$");
 
     private final ScoreService scoreService;
     private final ScoreRepository scoreRepository;
@@ -138,6 +146,7 @@ public class ScoreController {
         score.setCorrectCount(correct);
         score.setTotalCount(total);
         score.setErrorCount(errors);
+        score.setTestSet(acceptedTestSet(request.getModeType(), request.getTestSet()));
         score.setSubmittedAt(LocalDateTime.now());
         score.setUser(user);
         Score savedScore = scoreService.saveScore(score);
@@ -168,6 +177,18 @@ public class ScoreController {
         result.setAwardedBadges(badges);
 
         return ResponseEntity.ok(result);
+    }
+
+    /**
+     * The set label to store: kept only for Pre-Test and Post-Test sessions and
+     * only in the expected shape. Anything else is stored as null rather than
+     * rejected, because refusing the request would lose the student's one
+     * Pre-Test or Post-Test attempt over a label.
+     */
+    public static String acceptedTestSet(String modeType, String testSet) {
+        boolean isTest = "PRE_TEST".equalsIgnoreCase(modeType) || "POST_TEST".equalsIgnoreCase(modeType);
+        if (!isTest || testSet == null) return null;
+        return TEST_SET_LABEL.matcher(testSet).matches() ? testSet : null;
     }
 
     /**

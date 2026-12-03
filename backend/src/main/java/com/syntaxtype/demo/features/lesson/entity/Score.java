@@ -40,6 +40,12 @@ public class Score {
     @Column(columnDefinition = "integer default 0 not null")
     private int errorCount;
 
+    // Label of the fixed Pre-Test/Post-Test question set this session played,
+    // e.g. "sniper-1a2b3c4d". Null for Practice, and for sessions played before
+    // the sets were fixed, which is what tells those cohorts apart.
+    @Column(length = 64)
+    private String testSet;
+
     private LocalDateTime submittedAt = LocalDateTime.now();
 
     @ManyToOne(fetch = FetchType.LAZY)
@@ -139,6 +145,14 @@ public class Score {
 
     public void setErrorCount(int errorCount) {
         this.errorCount = errorCount;
+    }
+
+    public String getTestSet() {
+        return testSet;
+    }
+
+    public void setTestSet(String testSet) {
+        this.testSet = testSet;
     }
 
     public LocalDateTime getSubmittedAt() {
