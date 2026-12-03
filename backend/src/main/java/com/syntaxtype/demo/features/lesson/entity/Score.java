@@ -46,6 +46,11 @@ public class Score {
     @Column(length = 64)
     private String testSet;
 
+    // Bug Smasher only: missed bugs by error category. Nullable columns, so
+    // ddl-auto=update can add them to the existing table.
+    @Embedded
+    private BugMisses bugMisses;
+
     private LocalDateTime submittedAt = LocalDateTime.now();
 
     @ManyToOne(fetch = FetchType.LAZY)
@@ -153,6 +158,14 @@ public class Score {
 
     public void setTestSet(String testSet) {
         this.testSet = testSet;
+    }
+
+    public BugMisses getBugMisses() {
+        return bugMisses;
+    }
+
+    public void setBugMisses(BugMisses bugMisses) {
+        this.bugMisses = bugMisses;
     }
 
     public LocalDateTime getSubmittedAt() {

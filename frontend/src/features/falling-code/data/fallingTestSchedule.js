@@ -17,6 +17,7 @@ import {
     SEQ_CHANCE_MAX, SEQ_PHASE_START, SPAWN_INTERVAL_MS,
 } from "./fallingTuning";
 import { seededRandom, testSetId } from "../../../shared/assessment/testSets";
+import { bugCategoryOf, MISSPELLING_CATEGORY } from "./bugCategories";
 
 export const FALLING_TEST_SEED = "falling-test-v1";
 export const LINE_CLEAR_SECONDS = 8;
@@ -27,16 +28,17 @@ const pick = (random, list) => list[Math.floor(random() * list.length)];
 const asLine = (line) =>
     typeof line === "string"
         ? { text: line, expected: line, isCorrect: true }
-        : { text: line.buggy, expected: line.correct, isCorrect: false };
+        : { text: line.buggy, expected: line.correct, isCorrect: false, category: bugCategoryOf(line) };
 
 /**
  * `pools` has the shape the game builds in startChallenge:
  * { correct, wrong, lines, buggyLines, sequenceBlocks }.
  *
  * Returns events sorted by `at` (seconds into the round):
- *   { at, kind: "word", text, expected, x, isCorrect }
- *   { at, kind: "line", text, expected, x, isCorrect }
- *   { at, kind: "sequence", lines: [{ text, expected, isCorrect }], xs }
+ *   { at, kind: "word", text, expected, x, isCorrect, category? }
+ *   { at, kind: "line", text, expected, x, isCorrect, category? }
+ *   { at, kind: "sequence", lines: [{ text, expected, isCorrect, category? }], xs }
+ * `category` (bugCategories.js) is on bugs only.
  */
 export const buildTestSchedule = (pools, { duration, speed = 1, seed = FALLING_TEST_SEED }) => {
     const random = seededRandom(seed);
@@ -111,6 +113,7 @@ export const buildTestSchedule = (pools, { duration, speed = 1, seed = FALLING_T
             expected: useWrong ? entry.correct : entry,
             x: Math.round(x * 100) / 100,
             isCorrect: !useWrong,
+            ...(useWrong ? { category: bugCategoryOf(entry, MISSPELLING_CATEGORY) } : {}),
         });
         inFlight.push({ x, y: 0, isLine: false, clearAt: Infinity });
         dropped += 1;
@@ -170,6 +173,8 @@ export const buildFixedTestSchedule = (pools, { duration, speed = 1 }) => {
     return first;
 };
 
+// What the student sees, and when. Categories are left out: they describe the
+// items rather than change them, so tagging a bug does not relabel the set.
 export const fallingTestSetId = (schedule) =>
     testSetId("falling", schedule.map((e) => (e.kind === "sequence"
         ? [e.at, e.kind, e.lines.map((l) => l.text)]

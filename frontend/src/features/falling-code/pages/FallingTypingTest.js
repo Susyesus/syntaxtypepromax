@@ -11,6 +11,9 @@ import {
     SEQ_CHANCE_MAX, SEQ_PHASE_START, SPAWN_INTERVAL_MS,
 } from "../data/fallingTuning";
 import { buildFixedTestSchedule, fallingTestSetId } from "../data/fallingTestSchedule";
+import {
+    bugCategoryOf, emptyBugMisses, MISSPELLING_CATEGORY, OTHER_BUG,
+} from "../data/bugCategories";
 import { useGameBanks } from "../../../shared/api/useGameBanks";
 import ModePickerCard from "../../../shared/assessment/ModePickerCard";
 import {
@@ -146,6 +149,8 @@ const FallingTypingTest = () => {
     const wordsCaughtRef = useRef(0);
     const wordsMissedRef = useRef(0);
     const bugsFixedRef = useRef(0);
+    // Bugs that fell without being fixed, by error category (bugCategories.js).
+    const bugMissesRef = useRef(emptyBugMisses());
     const bugPhaseStartedRef = useRef(false);
     const linePhaseStartedRef = useRef(false);
     const seqPhaseStartedRef = useRef(false);
@@ -262,17 +267,28 @@ const FallingTypingTest = () => {
         const challengeLines = (c.codeLines || c.lines || [])
             .map((l) => String(l).trim())
             .filter(Boolean);
-        const normPair = (w) => {
-            if (typeof w === "string") { const s = w.trim(); return s ? { buggy: s, correct: s } : null; }
-            if (w && w.buggy && w.correct) return { buggy: String(w.buggy).trim(), correct: String(w.correct).trim() };
+        // Bug pairs keep their error category; `fallback` is used when the
+        // entry carries none.
+        const normPair = (fallback) => (w) => {
+            if (typeof w === "string") {
+                const s = w.trim();
+                return s ? { buggy: s, correct: s, category: bugCategoryOf(null, fallback) } : null;
+            }
+            if (w && w.buggy && w.correct) {
+                return {
+                    buggy: String(w.buggy).trim(),
+                    correct: String(w.correct).trim(),
+                    category: bugCategoryOf(w, fallback),
+                };
+            }
             return null;
         };
         wordPoolsRef.current = {
             correct: (c.words || []).map((w) => String(w).trim()).filter(Boolean),
-            wrong:   (c.wrongWords || []).map(normPair).filter(Boolean),
+            wrong:   (c.wrongWords || []).map(normPair(MISSPELLING_CATEGORY)).filter(Boolean),
             lines:   challengeLines.length > 0 ? challengeLines : DEFAULT_CODE_LINES,
             // Full-line bug pairs: { buggy, correct } where both are complete C statements.
-            buggyLines: (c.buggyLines || []).map(normPair).filter(Boolean),
+            buggyLines: (c.buggyLines || []).map(normPair(OTHER_BUG)).filter(Boolean),
             // Sequence blocks: arrays of 2–3 lines that must be typed in execution order.
             sequenceBlocks: (c.sequenceBlocks || []).filter((b) => Array.isArray(b) && b.length >= 2),
         };
@@ -351,6 +367,7 @@ const FallingTypingTest = () => {
         wordsCaughtRef.current = 0;
         wordsMissedRef.current = 0;
         bugsFixedRef.current = 0;
+        bugMissesRef.current = emptyBugMisses();
         bugPhaseStartedRef.current = false;
         setBugPhaseAlert(false);
         linePhaseStartedRef.current = false;
@@ -429,7 +446,9 @@ const FallingTypingTest = () => {
         }
 
         // Auto-submit to backend so XP, leaderboard, and badges are always awarded.
-        submitScoreRef.current?.("FALLING_WORDS", {
+        // Bug Smasher has its own category (SRS v3.0 T1.1); until December 2026
+        // these sessions were saved as FALLING_WORDS.
+        submitScoreRef.current?.("BUG_SMASHER", {
             wpm: stats.wpm,
             accuracy: stats.accuracy,
             score: stats.score,
@@ -437,6 +456,7 @@ const FallingTypingTest = () => {
             ...sessionCounts(stats.wordsCaught, stats.wordsMissed), // items cleared, missed
             timeSpent: sessionSeconds(roundMs),
             testSet: testSetRef.current,                         // fixed Pre/Post set; null in Practice
+            bugMisses: { ...bugMissesRef.current },             // missed bugs by error category
         });
 
         setFinalStats(stats);
@@ -524,6 +544,7 @@ const FallingTypingTest = () => {
                     x:        xPos[i],
                     y:        0,
                     isCorrect: typeof line === "string",
+                    bugCategory: typeof line === "string" ? null : bugCategoryOf(line),
                     isLine:   true,
                     groupId,
                     seqOrder: i,
@@ -542,10 +563,11 @@ const FallingTypingTest = () => {
                 (pools.buggyLines || []).length > 0 &&
                 Math.random() < BUGGY_LINE_CHANCE;
 
-            let lineText, lineExpected, lineIsCorrect;
+            let lineText, lineExpected, lineIsCorrect, lineCategory = null;
             if (useBuggyLine) {
                 const entry = pools.buggyLines[Math.floor(Math.random() * pools.buggyLines.length)];
                 lineText = entry.buggy; lineExpected = entry.correct; lineIsCorrect = false;
+                lineCategory = bugCategoryOf(entry);
             } else {
                 const ln = pools.lines[Math.floor(Math.random() * pools.lines.length)];
                 lineText = ln; lineExpected = ln; lineIsCorrect = true;
@@ -559,7 +581,7 @@ const FallingTypingTest = () => {
             fallingWordsRef.current = [
                 ...fallingWordsRef.current,
                 { id: wordIdCounter.current++, text: lineText, expected: lineExpected,
-                  x: 50, y: 0, isCorrect: lineIsCorrect, isLine: true },
+                  x: 50, y: 0, isCorrect: lineIsCorrect, bugCategory: lineCategory, isLine: true },
             ];
             return;
         }
@@ -591,7 +613,10 @@ const FallingTypingTest = () => {
 
         fallingWordsRef.current = [
             ...fallingWordsRef.current,
-            { id: wordIdCounter.current++, text: display, expected, x, y: 0, isCorrect: !useWrong },
+            {
+                id: wordIdCounter.current++, text: display, expected, x, y: 0, isCorrect: !useWrong,
+                bugCategory: useWrong ? bugCategoryOf(entry, MISSPELLING_CATEGORY) : null,
+            },
         ];
     };
 
@@ -612,6 +637,7 @@ const FallingTypingTest = () => {
                     x: ev.xs[i],
                     y: 0,
                     isCorrect: line.isCorrect,
+                    bugCategory: line.category ?? null,
                     isLine: true,
                     groupId,
                     seqOrder: i,
@@ -630,6 +656,7 @@ const FallingTypingTest = () => {
                 {
                     id: wordIdCounter.current++, text: ev.text, expected: ev.expected,
                     x: ev.x, y: 0, isCorrect: ev.isCorrect, isLine: ev.kind === "line",
+                    bugCategory: ev.category ?? null,
                 },
             ];
         }
@@ -836,6 +863,11 @@ const FallingTypingTest = () => {
                         // because letting a whole line slip is a bigger deal.
                         wordsMissedRef.current += 1;
                         if (w.isLine) linesMissedRef.current += 1;
+                        if (!w.isCorrect) {
+                            const misses = bugMissesRef.current;
+                            const category = w.bugCategory ?? OTHER_BUG;
+                            misses[category] = (misses[category] ?? 0) + 1;
+                        }
                         streakRef.current = 0;
                         if (useLivesRef.current) {
                             livesLostThisFrame += w.isLine ? 2 : 1;

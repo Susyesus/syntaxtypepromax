@@ -6,6 +6,7 @@ import {
     buildTestSchedule, buildFixedTestSchedule, fallingTestSetId, scheduleKind,
 } from "./fallingTestSchedule";
 import { getBugInjectionConfig } from "./bugInjectionConfig";
+import { BUG_CATEGORIES } from "./bugCategories";
 
 const poolsFor = (c) => ({
     correct: c.words,
@@ -82,6 +83,30 @@ describe("the fixed schedule", () => {
         const edited = { ...poolsFor(pre), correct: [...pre.words.slice(1), "unsigned"] };
         const other = buildFixedTestSchedule(edited, { duration: 60 });
         expect(fallingTestSetId(other)).not.toBe(fallingTestSetId(schedule));
+    });
+
+    test("every bug carries its error category, and nothing else does", () => {
+        const items = schedule.flatMap((e) => (e.kind === "sequence" ? e.lines : [e]));
+        items.filter((item) => item.isCorrect).forEach((item) => expect(item.category).toBeUndefined());
+        items.filter((item) => !item.isCorrect).forEach((item) => expect(BUG_CATEGORIES).toContain(item.category));
+        const misspellings = schedule.filter((e) => scheduleKind(e) === "misspelling");
+        expect(misspellings.length).toBeGreaterThan(0);
+        misspellings.forEach((e) => expect(e.category).toBe("incorrect-keyword"));
+        const buggyLine = schedule.find((e) => scheduleKind(e) === "buggy-line");
+        expect(buggyLine.category).toBe(pre.buggyLines.find((b) => b.buggy === buggyLine.text).category);
+    });
+
+    test("categories do not change the set label", () => {
+        const untagged = schedule.map(({ category, ...e }) => (e.kind === "sequence"
+            ? { ...e, lines: e.lines.map(({ category: c, ...l }) => l) }
+            : e));
+        expect(fallingTestSetId(untagged)).toBe(fallingTestSetId(schedule));
+    });
+
+    test("the built-in test keeps the label it shipped with", () => {
+        // A new label splits the study's cohorts in the exports. Change this
+        // only together with a deliberate change to the test's items.
+        expect(fallingTestSetId(schedule)).toBe("falling-d5f43085");
     });
 });
 

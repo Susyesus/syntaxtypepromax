@@ -311,3 +311,52 @@ describe("mode order: Pre-Test, then N Practice rounds, then Post-Test", () => {
         expect(modes.getPracticeProgress(GAME.SNIPER).done).toBe(0);
     });
 });
+
+describe("Bug Smasher's old and new score labels count as one game", () => {
+    const { GAME, MODE } = modes;
+    const N = modes.REQUIRED_PRACTICE_ROUNDS;
+    const practice = (challengeType, times) =>
+        Array.from({ length: times }, () => score(challengeType, "PRACTICE"));
+
+    test("a Pre-Test saved as FALLING_WORDS, before the change, is still spent", async () => {
+        authFetch.mockResolvedValue(okResponse([score("FALLING_WORDS", "PRE_TEST")]));
+        await modes.syncAttemptsFromServer();
+        expect(modes.canStartMode(GAME.FALLING, MODE.PRE_TEST)).toBe(false);
+    });
+
+    test("a Pre-Test saved as BUG_SMASHER is spent", async () => {
+        authFetch.mockResolvedValue(okResponse([score("BUG_SMASHER", "PRE_TEST")]));
+        await modes.syncAttemptsFromServer();
+        expect(modes.canStartMode(GAME.FALLING, MODE.PRE_TEST)).toBe(false);
+        expect(modes.canStartMode(GAME.SNIPER, MODE.PRE_TEST)).toBe(true);
+    });
+
+    test("practice under both labels adds up toward the Post-Test", async () => {
+        authFetch.mockResolvedValue(okResponse([
+            score("FALLING_WORDS", "PRE_TEST"),
+            ...practice("FALLING_WORDS", 4),
+            ...practice("BUG_SMASHER", N - 4),
+        ]));
+        await modes.syncAttemptsFromServer();
+        expect(modes.getPracticeProgress(GAME.FALLING).done).toBe(N);
+        expect(modes.canStartMode(GAME.FALLING, MODE.POST_TEST)).toBe(true);
+    });
+
+    test("a teacher reset made before the change still holds after it", async () => {
+        authFetch.mockResolvedValue(okResponse([score("FALLING_WORDS", "PRE_TEST")]));
+        await modes.syncAttemptsFromServer();
+        modes.resetMode(GAME.FALLING, MODE.PRE_TEST);
+
+        authFetch.mockResolvedValue(okResponse([score("FALLING_WORDS", "PRE_TEST")]));
+        await modes.syncAttemptsFromServer();
+        expect(modes.canStartMode(GAME.FALLING, MODE.PRE_TEST)).toBe(true);
+
+        // The retake is saved under the new label and counts again.
+        authFetch.mockResolvedValue(okResponse([
+            score("FALLING_WORDS", "PRE_TEST"),
+            score("BUG_SMASHER", "PRE_TEST"),
+        ]));
+        await modes.syncAttemptsFromServer();
+        expect(modes.canStartMode(GAME.FALLING, MODE.PRE_TEST)).toBe(false);
+    });
+});

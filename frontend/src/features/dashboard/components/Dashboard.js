@@ -38,6 +38,7 @@ import { API_BASE } from '../../../shared/api/client';
 
 const CHALLENGE_LABELS = {
     FALLING_WORDS: 'Falling Code',
+    BUG_SMASHER: 'Falling Code',
     TYPING_TESTS: 'Typing Test',
     GALAXY: 'Galaxy Challenge',
     SYNTAX_SAVER: 'Syntax Sniper',

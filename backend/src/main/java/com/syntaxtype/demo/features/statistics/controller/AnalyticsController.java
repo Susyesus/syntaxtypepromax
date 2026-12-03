@@ -44,10 +44,21 @@ public class AnalyticsController {
 
     // Games whose objectives are measured via pre/post assessment.
     private static final Map<String, String> GAME_LABELS = new LinkedHashMap<>() {{
-        put("FALLING_WORDS", "Bug Smasher (Falling Code)");
+        put("BUG_SMASHER", "Bug Smasher (Falling Code)");
         put("SYNTAX_SAVER", "Syntax Sniper");
         put("CODE_CHALLENGES", "Translation Terminal");
     }};
+
+    /**
+     * The game a score belongs to. Bug Smasher saved its scores as
+     * FALLING_WORDS until December 2026, and only Bug Smasher ever saved
+     * FALLING_WORDS rows with a test mode, so those rows are reported with
+     * BUG_SMASHER. A student whose Pre-Test predates the change and whose
+     * Post-Test follows it still gets one row with both.
+     */
+    static String gameOf(String challengeType) {
+        return "FALLING_WORDS".equals(challengeType) ? "BUG_SMASHER" : challengeType;
+    }
 
     // ─────────────────────────────────────────────────────────────────────────
     // Lifetime aggregate export (existing) + badge count
@@ -183,7 +194,8 @@ public class AnalyticsController {
             Long uid = u != null ? u.getUserId() : null;
             Student st = uid != null ? studentsById.get(uid) : null;
 
-            csv.append(csv(GAME_LABELS.getOrDefault(s.getChallengeType(), s.getChallengeType()))).append(',');
+            String game = gameOf(s.getChallengeType());
+            csv.append(csv(GAME_LABELS.getOrDefault(game, game))).append(',');
             csv.append(csv(st != null ? st.getFirstName() + " " + st.getLastName() : "")).append(',');
             csv.append(csv(u != null ? u.getUsername() : "")).append(',');
             csv.append(csv(st != null ? st.getSection() : "")).append(',');
@@ -221,7 +233,7 @@ public class AnalyticsController {
         GAME_LABELS.keySet().forEach(g -> byGame.put(g, new LinkedHashMap<>()));
 
         for (Score s : scores) {
-            String game = s.getChallengeType();
+            String game = gameOf(s.getChallengeType());
             if (!byGame.containsKey(game) || s.getUser() == null) continue;
             Long uid = s.getUser().getUserId();
             Agg agg = byGame.get(game).computeIfAbsent(uid, k -> new Agg());
