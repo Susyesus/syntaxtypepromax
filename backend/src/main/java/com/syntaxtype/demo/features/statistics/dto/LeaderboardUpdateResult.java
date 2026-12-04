@@ -19,4 +19,8 @@ public class LeaderboardUpdateResult {
     /** Names of achievement badges newly awarded during this session (may be empty). */
     @Builder.Default
     private List<String> awardedBadges = new java.util.ArrayList<>();
+    /** Syntax Sniper Practice only: the student's tier after this round. Null otherwise. */
+    private Integer sniperTier;
+    /** Syntax Sniper Practice only: whether this round moved the student up a tier. */
+    private Boolean tierPromoted;
 }

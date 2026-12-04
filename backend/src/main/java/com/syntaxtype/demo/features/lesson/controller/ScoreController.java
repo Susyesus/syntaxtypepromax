@@ -7,9 +7,12 @@ import com.syntaxtype.demo.core.security.CustomUserDetails;
 import com.syntaxtype.demo.features.lesson.repository.DrillAttemptRepository;
 import com.syntaxtype.demo.features.lesson.repository.ScoreRepository;
 import com.syntaxtype.demo.features.lesson.service.ScoreService;
+import com.syntaxtype.demo.features.lesson.service.SniperMetrics;
+import com.syntaxtype.demo.features.lesson.service.SniperTiers;
 import com.syntaxtype.demo.features.lesson.service.StudySessionRules;
 import com.syntaxtype.demo.features.lesson.entity.BugMisses;
 import com.syntaxtype.demo.features.lesson.entity.DrillAttempt;
+import com.syntaxtype.demo.features.lesson.entity.TokenMisses;
 import com.syntaxtype.demo.features.statistics.dto.DrillAttemptRequest;
 import com.syntaxtype.demo.features.statistics.service.AchievementEvaluatorService;
 import com.syntaxtype.demo.features.statistics.service.LeaderboardService;
@@ -60,6 +63,7 @@ public class ScoreController {
     private final AchievementEvaluatorService achievementEvaluatorService;
     private final UserRepository userRepository;
     private final StudySessionRules studySessionRules;
+    private final SniperTiers sniperTiers;
 
     public ScoreController(ScoreService scoreService,
                            ScoreRepository scoreRepository,
@@ -68,7 +72,8 @@ public class ScoreController {
                            UserStatisticsService userStatisticsService,
                            AchievementEvaluatorService achievementEvaluatorService,
                            UserRepository userRepository,
-                           StudySessionRules studySessionRules) {
+                           StudySessionRules studySessionRules,
+                           SniperTiers sniperTiers) {
         this.scoreService = scoreService;
         this.scoreRepository = scoreRepository;
         this.drillAttemptRepository = drillAttemptRepository;
@@ -77,6 +82,7 @@ public class ScoreController {
         this.achievementEvaluatorService = achievementEvaluatorService;
         this.userRepository = userRepository;
         this.studySessionRules = studySessionRules;
+        this.sniperTiers = sniperTiers;
     }
     /**
      * Aggregate of every user's scores — study data, so staff-only. Students
@@ -100,6 +106,17 @@ public class ScoreController {
     @PreAuthorize("hasAnyRole('ADMIN','TEACHER','STUDENT','USER')")
     public ResponseEntity<List<Score>> getMyScores(@AuthenticationPrincipal CustomUserDetails userDetails) {
         return ResponseEntity.ok(scoreRepository.findByUserOrderBySubmittedAtDesc(userDetails.getUser()));
+    }
+
+    /**
+     * The signed-in player's Syntax Sniper Practice tier, their rounds at it so
+     * far, and what the next tier needs (SRS T2.2). See SniperTiers.
+     */
+    @GetMapping("/me/sniper-tier")
+    @PreAuthorize("hasAnyRole('ADMIN','TEACHER','STUDENT','USER')")
+    @Transactional(readOnly = true)
+    public ResponseEntity<SniperTiers.Progress> getMySniperTier(@AuthenticationPrincipal CustomUserDetails userDetails) {
+        return ResponseEntity.ok(sniperTiers.progressOf(userDetails.getUser()));
     }
 
     /**
@@ -162,6 +179,12 @@ public class ScoreController {
         int total      = Optional.ofNullable(request.getTotalCount()).orElse(0);
         int errors     = Optional.ofNullable(request.getErrorCount()).orElse(0);
 
+        boolean sniper = categoryEnum == Category.SYNTAX_SAVER;
+        boolean sniperPractice = SniperTiers.isSniperPractice(categoryEnum.name(), modeType);
+        // The rounds before this one, to tell whether this one moves the student up.
+        List<Score> earlierRounds = sniperPractice ? sniperTiers.roundsOf(user) : List.of();
+        List<DrillAttempt> drillRows = drillRows(request.getDrills(), sniper);
+
         // Save to Score table (always)
         Score score = new Score();
         score.setScore(rawScore);
@@ -177,13 +200,19 @@ public class ScoreController {
         score.setErrorCount(errors);
         score.setTestSet(acceptedTestSet(modeType, request.getTestSet()));
         score.setBugMisses(categoryEnum == Category.BUG_SMASHER ? BugMisses.from(request.getBugMisses()) : null);
+        if (sniper) {
+            SniperMetrics.Figures figures = SniperMetrics.ofSession(drillRows);
+            score.setKpm(figures != null ? figures.kpm() : null);
+            score.setTimePerBlankMs(figures != null ? figures.timePerBlankMs() : null);
+        }
+        score.setTier(SniperTiers.acceptedTier(categoryEnum.name(), modeType, request.getTier()));
         score.setSubmittedAt(LocalDateTime.now());
         score.setUser(user);
         Score savedScore = scoreService.saveScore(score);
 
         // Per-drill detail, when the game sends it (Objective 2.3). Persisted
         // after the session so the rows can point at a Score that has an id.
-        saveDrillAttempts(savedScore, request.getDrills());
+        saveDrillAttempts(savedScore, drillRows);
 
         // Update leaderboard if better — but never for PRACTICE plays. Practice
         // is unlimited training and is documented as keeping no leaderboard
@@ -205,6 +234,15 @@ public class ScoreController {
         List<String> badges = achievementEvaluatorService.evaluateAndAward(
                 user, wpm, accuracy, rawScore);
         result.setAwardedBadges(badges);
+
+        if (sniperPractice) {
+            List<Score> rounds = new ArrayList<>(earlierRounds);
+            rounds.add(savedScore);
+            int tierBefore = SniperTiers.progress(earlierRounds).tier();
+            int tierAfter = SniperTiers.progress(rounds).tier();
+            result.setSniperTier(tierAfter);
+            result.setTierPromoted(tierAfter > tierBefore);
+        }
 
         return ResponseEntity.ok(result);
     }
@@ -232,15 +270,15 @@ public class ScoreController {
     }
 
     /**
-     * Stores the per-drill rows for a session (Objective 2.3).
+     * The per-drill rows for a session (Objective 2.3), not yet saved.
      *
-     * Silently does nothing when the client sends no drills — that is the normal
-     * path for the game modes that only report a session aggregate, not an error
-     * condition. Position is assigned from list order rather than trusted from
-     * the client, so two drills cannot claim the same slot in the session.
+     * Empty when the client sends no drills — that is the normal path for the
+     * game modes that only report a session aggregate, not an error condition.
+     * Position is assigned from list order rather than trusted from the client,
+     * so two drills cannot claim the same slot in the session.
      */
-    private void saveDrillAttempts(Score session, List<DrillAttemptRequest> drills) {
-        if (drills == null || drills.isEmpty()) return;
+    private static List<DrillAttempt> drillRows(List<DrillAttemptRequest> drills, boolean sniper) {
+        if (drills == null || drills.isEmpty()) return List.of();
 
         List<DrillAttemptRequest> accepted = drills.size() > MAX_DRILLS_PER_SUBMISSION
                 ? drills.subList(0, MAX_DRILLS_PER_SUBMISSION)
@@ -250,7 +288,6 @@ public class ScoreController {
         int position = 1;
         for (DrillAttemptRequest d : accepted) {
             DrillAttempt row = new DrillAttempt();
-            row.setScore(session);
             row.setPosition(position++);
             row.setItemId(d.getItemId());
             row.setTopic(d.getTopic());
@@ -261,8 +298,29 @@ public class ScoreController {
             // A cleared drill has no error to categorise; dropping the category
             // here keeps the error distribution from counting successes.
             row.setErrorCategory(row.isCleared() ? null : d.getErrorCategory());
+            if (sniper) recordKeys(row, d);
             rows.add(row);
         }
+        return rows;
+    }
+
+    /**
+     * Syntax Sniper's blank and key counts for one drill (SDD 3.1.3), kept to
+     * what a drill can hold: hits from 0 to the blanks, and every blank on a
+     * cleared drill. Hits without blanks can't be read, so they are dropped.
+     */
+    private static void recordKeys(DrillAttempt row, DrillAttemptRequest d) {
+        row.setTokenMisses(TokenMisses.from(d.getTokenMisses()));
+        if (d.getBlanks() == null) return;
+        int blanks = Math.max(0, Math.min(SniperMetrics.MAX_BLANKS, d.getBlanks()));
+        row.setBlanks(blanks);
+        if (row.isCleared()) row.setHits(blanks);
+        else if (d.getHits() != null) row.setHits(Math.max(0, Math.min(blanks, d.getHits())));
+    }
+
+    private void saveDrillAttempts(Score session, List<DrillAttempt> rows) {
+        if (rows.isEmpty()) return;
+        rows.forEach(row -> row.setScore(session));
         drillAttemptRepository.saveAll(rows);
     }
 

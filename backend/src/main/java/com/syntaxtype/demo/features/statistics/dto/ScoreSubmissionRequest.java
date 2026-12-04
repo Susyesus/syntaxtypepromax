@@ -86,4 +86,10 @@ public class ScoreSubmissionRequest {
      * ignored for every other category. See BugMisses.
      */
     private java.util.Map<String, Integer> bugMisses;
+
+    /**
+     * Syntax Sniper Practice only: the tier, 1 to 4, whose drills the round
+     * played. Optional; any other value is stored as null. See SniperTiers.
+     */
+    private Integer tier;
 }

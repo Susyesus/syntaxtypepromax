@@ -2,9 +2,11 @@ package com.syntaxtype.demo.features.statistics.controller;
 
 import com.syntaxtype.demo.features.lesson.entity.BugMisses;
 import com.syntaxtype.demo.features.lesson.entity.DrillAttempt;
+import com.syntaxtype.demo.features.lesson.entity.TokenMisses;
 import com.syntaxtype.demo.features.lesson.entity.Score;
 import com.syntaxtype.demo.features.lesson.repository.DrillAttemptRepository;
 import com.syntaxtype.demo.features.lesson.repository.ScoreRepository;
+import com.syntaxtype.demo.features.lesson.service.SniperMetrics;
 import com.syntaxtype.demo.features.user.entity.User;
 import com.syntaxtype.demo.features.statistics.dto.AnalyticsProgressDTO;
 import com.syntaxtype.demo.features.statistics.entity.StudentAchievements;
@@ -191,6 +193,11 @@ public class AnalyticsController {
      * that played before this shipped exports as an empty body with headers —
      * deliberately, because inventing rows from the session aggregate would put
      * fabricated per-drill figures into the study data.
+     *
+     * Syntax Sniper drills saved since December 2026 also have their blanks,
+     * hits, wrong keys by token, and the figures SniperMetrics works out from
+     * them (SDD 3.1.3), plus the Practice tier the round was played at. Those
+     * cells are empty on older rows and on the other games' drills.
      */
     @GetMapping("/drills.csv")
     @PreAuthorize("hasAnyRole('ADMIN','TEACHER')")
@@ -201,7 +208,10 @@ public class AnalyticsController {
 
         StringBuilder csv = new StringBuilder();
         csv.append("Game,Name,Username,Section,Mode,Session,Submitted At,"
-                + "Position,Drill Id,Topic,Difficulty,Cleared,Time (ms),Misses,Error Category,Test Set\n");
+                + "Position,Drill Id,Topic,Difficulty,Cleared,Time (ms),Misses,Error Category,Test Set,"
+                + "Tier,Blanks,Hits,Keystroke Accuracy (%),Completion Time (ms),Time per Blank (ms),KPM,"
+                + "Token Misses (Semicolon),Token Misses (Comma),Token Misses (Brace),"
+                + "Token Misses (Parenthesis),Token Misses (Other)\n");
 
         for (DrillAttempt d : attempts) {
             Score s = d.getScore();
@@ -225,7 +235,11 @@ public class AnalyticsController {
             csv.append(d.getTimeMs()).append(',');
             csv.append(d.getMisses()).append(',');
             csv.append(csv(d.getErrorCategory())).append(',');
-            csv.append(csv(s.getTestSet())).append('\n');
+            csv.append(csv(s.getTestSet())).append(',');
+            csv.append(blankIfNull(s.getTier())).append(',');
+            appendSniperFigures(csv, d);
+            appendTokenMisses(csv, d.getTokenMisses());
+            csv.append('\n');
         }
 
         return csvResponse(csv.toString(), "drill_attempts.csv");
@@ -250,6 +264,10 @@ public class AnalyticsController {
      * reset. Sessions saved since December 2026 store the number they got when
      * they were saved (StudySessionRules); older ones get it worked out from
      * the rows, the same way, so both kinds count in one sequence.
+     *
+     * Syntax Sniper sessions saved since December 2026 also have their KPM and
+     * time per blank (SDD 3.1.3), Practice rounds their tier, and Accuracy is
+     * keystroke accuracy. Older Syntax Sniper rows' Accuracy is drills cleared.
      */
     @GetMapping("/sessions.csv")
     @PreAuthorize("hasAnyRole('ADMIN','TEACHER')")
@@ -273,7 +291,8 @@ public class AnalyticsController {
                 + "Score,Accuracy (%),WPM,Correct,Errors,Total,Time (s),"
                 + "Missed Bugs (Missing Terminator),Missed Bugs (Mismatched Delimiter),"
                 + "Missed Bugs (Incorrect Keyword),Missed Bugs (Malformed Declaration),"
-                + "Missed Bugs (Wrong Operator),Missed Bugs (Other),Test Set\n");
+                + "Missed Bugs (Wrong Operator),Missed Bugs (Other),Test Set,"
+                + "KPM,Time per Blank (ms),Tier\n");
 
         for (Score s : sessions) {
             User u = s.getUser();
@@ -297,7 +316,10 @@ public class AnalyticsController {
             csv.append(s.getTotalCount()).append(',');
             csv.append(s.getTimeInSeconds()).append(',');
             appendBugMisses(csv, s.getBugMisses());
-            csv.append(csv(s.getTestSet())).append('\n');
+            csv.append(csv(s.getTestSet())).append(',');
+            csv.append(s.getKpm() != null ? plain(s.getKpm()) : "").append(',');
+            csv.append(blankIfNull(s.getTimePerBlankMs())).append(',');
+            csv.append(blankIfNull(s.getTier())).append('\n');
         }
 
         return csvResponse(csv.toString(), "sessions.csv");
@@ -329,6 +351,39 @@ public class AnalyticsController {
         for (Integer n : counts) {
             csv.append(n != null ? n.toString() : "").append(',');
         }
+    }
+
+    /**
+     * A Syntax Sniper drill's blanks, hits and the figures SniperMetrics works
+     * out from them, or six empty cells when the row has no blanks or hits.
+     */
+    private static void appendSniperFigures(StringBuilder csv, DrillAttempt d) {
+        SniperMetrics.Figures f = SniperMetrics.ofDrill(d);
+        if (f == null) {
+            csv.append(",,,,,,");
+            return;
+        }
+        csv.append(f.blanks()).append(',');
+        csv.append(f.hits()).append(',');
+        csv.append(f.accuracy()).append(',');
+        csv.append(f.completionMs()).append(',');
+        csv.append(blankIfNull(f.timePerBlankMs())).append(',');
+        csv.append(f.kpm() != null ? plain(f.kpm()) : "").append(',');
+    }
+
+    /** The five wrong-key counts by token, or five empty cells when none were recorded. */
+    private static void appendTokenMisses(StringBuilder csv, TokenMisses m) {
+        Integer[] counts = m == null
+                ? new Integer[5]
+                : new Integer[] { m.getSemicolon(), m.getComma(), m.getBrace(), m.getParenthesis(), m.getOther() };
+        for (int i = 0; i < counts.length; i++) {
+            if (i > 0) csv.append(',');
+            csv.append(blankIfNull(counts[i]));
+        }
+    }
+
+    private static String blankIfNull(Integer n) {
+        return n != null ? n.toString() : "";
     }
 
     // ─────────────────────────────────────────────────────────────────────────

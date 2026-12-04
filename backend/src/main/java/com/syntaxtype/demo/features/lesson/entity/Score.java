@@ -20,7 +20,9 @@ public class Score {
     private double wpm;
 
     // Measurement fields (added for objective tracking).
-    // accuracy: 0-100 percentage for this session.
+    // accuracy: 0-100 percentage for this session. Syntax Sniper's is keystroke
+    //   accuracy, right keys over all keys; rows saved before December 2026
+    //   held the share of drills cleared.
     // modeType: PRE_TEST / PRACTICE / POST_TEST (null for non-assessment plays)
     //   — lets faculty compute pre-test → post-test improvement per game.
     // correctCount/totalCount/errorCount: units right, right + wrong, and wrong,
@@ -56,6 +58,17 @@ public class Score {
     // Null for plays without a mode, and for rows saved before December 2026,
     // which sessions.csv numbers from the rows instead. See StudySessionRules.
     private Integer sessionNo;
+
+    // Syntax Sniper only (SDD 3.1.3): keystrokes per minute and milliseconds
+    // per blank over the whole session, worked out by the server from the
+    // drill rows (SniperMetrics). Null when the drills don't carry blanks and
+    // hits, as on rows saved before December 2026.
+    private Double kpm;
+    private Integer timePerBlankMs;
+
+    // Syntax Sniper Practice only: the tier, 1 to 4, whose drills this round
+    // played (SRS T2.2). Null for every other session. See SniperTiers.
+    private Integer tier;
 
     // The id the browser gave this submission, so a retried request saves the
     // session once. Not part of the score, so it never goes out in the JSON.
@@ -186,6 +199,30 @@ public class Score {
 
     public void setSessionNo(Integer sessionNo) {
         this.sessionNo = sessionNo;
+    }
+
+    public Double getKpm() {
+        return kpm;
+    }
+
+    public void setKpm(Double kpm) {
+        this.kpm = kpm;
+    }
+
+    public Integer getTimePerBlankMs() {
+        return timePerBlankMs;
+    }
+
+    public void setTimePerBlankMs(Integer timePerBlankMs) {
+        this.timePerBlankMs = timePerBlankMs;
+    }
+
+    public Integer getTier() {
+        return tier;
+    }
+
+    public void setTier(Integer tier) {
+        this.tier = tier;
     }
 
     public String getSubmissionId() {
