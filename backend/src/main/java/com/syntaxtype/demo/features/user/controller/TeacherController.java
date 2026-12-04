@@ -1,6 +1,5 @@
 package com.syntaxtype.demo.features.user.controller;
 
-import com.syntaxtype.demo.core.enums.Role;
 import com.syntaxtype.demo.core.security.AccessGuard;
 import com.syntaxtype.demo.core.security.CustomUserDetails;
 import com.syntaxtype.demo.features.user.dto.TeacherDTO;
@@ -89,14 +88,8 @@ public class TeacherController {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(null);
         }
 
-        User user = userOptional.get();
-
-        // Check if the user's role is TEACHER
-        if (user.getUserRole() != Role.TEACHER) {
-            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(null); // Or HttpStatus.FORBIDDEN
-        }
-
-        return ResponseEntity.ok(teacherService.save(teacherDTO, user));
+        // TeacherService.save refuses a non-teacher account with a 400 that says why.
+        return ResponseEntity.ok(teacherService.save(teacherDTO, userOptional.get()));
     }
 
     @PreAuthorize("hasAnyRole('ADMIN','TEACHER')")

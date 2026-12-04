@@ -322,5 +322,102 @@ class ManageUsersApiTest {
             assertThat(nestedUser(profileRow(list("/api/teachers"), teacher))).containsEntry("tempPassword", true);
             assertThat(nestedUser(profileRow(list("/api/students"), student))).containsEntry("tempPassword", false);
         }
+
+        /** What View loads for the account part of the dialog. */
+        @Test
+        @DisplayName("sends one account by id, without its password")
+        void oneAccount() throws Exception {
+            User teacher = registerTeacher();
+
+            mockMvc.perform(get("/api/users/id/{id}", teacher.getUserId()).with(as(admin)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.username").value(teacher.getUsername()))
+                    .andExpect(jsonPath("$.userRole").value("TEACHER"))
+                    .andExpect(jsonPath("$.tempPassword").value(true))
+                    .andExpect(jsonPath("$.password").doesNotExist());
+        }
+    }
+
+    @Nested
+    @DisplayName("Editing a profile")
+    class Editing {
+
+        private static final String NOT_A_STUDENT = "Only student accounts have a student profile.";
+        private static final String NOT_A_TEACHER = "Only teacher accounts have a teacher profile.";
+
+        private Map<String, Object> studentForm(String firstName, String section) {
+            return Map.of("firstName", firstName, "lastName", "Reyes", "universityEmail", "ana@uni.example.invalid",
+                    "course", "BSIT", "yearLevel", "2", "className", "IT 2", "section", section);
+        }
+
+        private Map<String, Object> teacherForm(String subject) {
+            return Map.of("firstName", "Myra", "lastName", "Santos", "institution", "Example University", "subject", subject);
+        }
+
+        private ResultActions saveProfile(String path, User account, Map<String, Object> form, User caller) throws Exception {
+            return mockMvc.perform(post(path).param("userId", account.getUserId().toString())
+                    .contentType("application/json").content(json(form)).with(as(caller)));
+        }
+
+        @Test
+        @DisplayName("an admin saves a student's profile, with spaces trimmed")
+        void adminSavesStudentProfile() throws Exception {
+            User student = registerStudent();
+
+            saveProfile("/api/students", student, studentForm("  Ana ", " BSIT-2A "), admin).andExpect(status().isOk());
+
+            mockMvc.perform(get("/api/students/user/{id}", student.getUserId()).with(as(admin)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.firstName").value("Ana"))
+                    .andExpect(jsonPath("$.section").value("BSIT-2A"))
+                    .andExpect(jsonPath("$.user.username").value(student.getUsername()));
+        }
+
+        @Test
+        @DisplayName("an admin saves a teacher's profile")
+        void adminSavesTeacherProfile() throws Exception {
+            User teacher = registerTeacher();
+
+            saveProfile("/api/teachers", teacher, teacherForm("Programming 1"), admin).andExpect(status().isOk());
+
+            assertThat(teacherRepository.findByUser_UserId(teacher.getUserId()))
+                    .hasValueSatisfying(t -> assertThat(t.getSubject()).isEqualTo("Programming 1"));
+        }
+
+        @ParameterizedTest(name = "refuses a student profile for a {0} account")
+        @EnumSource(value = Role.class, names = {"TEACHER", "ADMIN"})
+        void studentProfileOnlyForStudents(Role role) throws Exception {
+            User account = role == Role.TEACHER ? registerTeacher() : saveUser("mu-other-", role);
+
+            saveProfile("/api/students", account, studentForm("Ana", "BSIT-2A"), admin)
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.message").value(NOT_A_STUDENT));
+
+            assertThat(studentRepository.findByUser_UserId(account.getUserId())).isEmpty();
+        }
+
+        @ParameterizedTest(name = "refuses a teacher profile for a {0} account")
+        @EnumSource(value = Role.class, names = {"STUDENT", "ADMIN"})
+        void teacherProfileOnlyForTeachers(Role role) throws Exception {
+            User account = role == Role.STUDENT ? registerStudent() : saveUser("mu-other-", role);
+
+            saveProfile("/api/teachers", account, teacherForm("Programming 1"), admin)
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.message").value(NOT_A_TEACHER));
+
+            assertThat(teacherRepository.findByUser_UserId(account.getUserId())).isEmpty();
+        }
+
+        @Test
+        @DisplayName("a teacher can't edit a student's profile")
+        void teacherCantEditStudent() throws Exception {
+            User student = registerStudent();
+
+            saveProfile("/api/students", student, studentForm("Ana", "BSIT-2A"), saveUser("mu-caller-", Role.TEACHER))
+                    .andExpect(status().isForbidden());
+
+            assertThat(studentRepository.findByUser_UserId(student.getUserId()))
+                    .hasValueSatisfying(s -> assertThat(s.getFirstName()).isEmpty());
+        }
     }
 }
