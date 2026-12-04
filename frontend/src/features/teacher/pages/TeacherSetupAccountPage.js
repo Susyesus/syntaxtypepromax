@@ -2,6 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
+import { API_BASE } from '../../../shared/api/client';
 import { getAuthToken, setAuthToken } from '../../../shared/auth/AuthUtils'; // Import setAuthToken
 import { getUserId, getUserRole, getIsTempPassword } from '../../../shared/auth/JwtUtils';
 
@@ -84,7 +85,7 @@ const TeacherSetupAccountPage = () => {
             const token = getAuthToken();
             // Backend endpoint to update username and password for a user with a temporary password.
             // This endpoint should ideally verify the user via their current token.
-            const response = await axios.put(`/api/users/update-temp-teacher/${userId}`, {
+            const response = await axios.put(`${API_BASE}/api/users/update-temp-teacher/${userId}`, {
                 username: newUsername,
                 password: newPassword,
             }, {
