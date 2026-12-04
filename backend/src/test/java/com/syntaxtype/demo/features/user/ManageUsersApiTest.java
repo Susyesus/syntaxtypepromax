@@ -2,6 +2,7 @@ package com.syntaxtype.demo.features.user;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jayway.jsonpath.JsonPath;
 import com.syntaxtype.demo.core.enums.Role;
 import com.syntaxtype.demo.core.security.CustomUserDetails;
 import com.syntaxtype.demo.features.classroom.repository.ClassEnrollmentRepository;
@@ -12,6 +13,7 @@ import com.syntaxtype.demo.features.user.entity.User;
 import com.syntaxtype.demo.features.user.repository.StudentRepository;
 import com.syntaxtype.demo.features.user.repository.TeacherRepository;
 import com.syntaxtype.demo.features.user.repository.UserRepository;
+import com.syntaxtype.demo.support.TestAccounts;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -52,6 +54,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class ManageUsersApiTest {
 
     private static final String SELF = "You can't delete the account you're signed in with.";
+    private static final String REGISTERED_PASSWORD = "Irrelevant-123";
     private static final String HAS_SESSIONS =
             "This account has saved game sessions, so deleting it would delete study data.";
     private static final String HAS_DATA =
@@ -100,7 +103,7 @@ class ManageUsersApiTest {
         u.setEmail(u.getUsername() + "@example.invalid");
         u.setPassword("irrelevant");
         u.setUserRole(role);
-        return userRepository.save(u);
+        return TestAccounts.save(userRepository, u);
     }
 
     private String json(Object body) throws Exception {
@@ -111,7 +114,7 @@ class ManageUsersApiTest {
     private User register(String path, String prefix) throws Exception {
         String name = prefix + System.nanoTime();
         Map<String, Object> account =
-                Map.of("username", name, "email", name + "@example.invalid", "password", "Irrelevant-123");
+                Map.of("username", name, "email", name + "@example.invalid", "password", REGISTERED_PASSWORD);
         mockMvc.perform(post(path).contentType("application/json").content(json(account)).with(as(admin)))
                 .andExpect(status().isCreated());
         return userRepository.findByUsername(name).orElseThrow();
@@ -123,6 +126,11 @@ class ManageUsersApiTest {
 
     private User registerTeacher() throws Exception {
         return register("/api/auth/register/teacher", "mu-t-");
+    }
+
+    /** A registered teacher who has finished account setup, as one must have to make a class. */
+    private User setUpTeacher() throws Exception {
+        return TestAccounts.finishSetup(userRepository, registerTeacher());
     }
 
     private ResultActions deleteAccount(User target, User caller) throws Exception {
@@ -190,6 +198,22 @@ class ManageUsersApiTest {
         }
 
         @Test
+        @DisplayName("ends the removed account's sessions: its token is refused, not an error")
+        void endsRemovedAccountsSessions() throws Exception {
+            User student = registerStudent();
+            String login = mockMvc.perform(post("/api/auth/login").contentType("application/json")
+                            .content(json(Map.of("email", student.getEmail(), "password", REGISTERED_PASSWORD))))
+                    .andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString();
+            String token = JsonPath.read(login, "$.token");
+
+            deleteAccount(student, admin).andExpect(status().isNoContent());
+
+            mockMvc.perform(get("/api/health").header("Authorization", "Bearer " + token))
+                    .andExpect(status().isForbidden());
+        }
+
+        @Test
         @DisplayName("removes a new teacher and their empty profile")
         void removesTeacher() throws Exception {
             User teacher = registerTeacher();
@@ -249,7 +273,7 @@ class ManageUsersApiTest {
         @Test
         @DisplayName("refuses a teacher who has a class, and keeps the class")
         void refusesTeacherWithClass() throws Exception {
-            User teacher = registerTeacher();
+            User teacher = setUpTeacher();
             Long classroomId = ((Number) createClass(teacher).get("classroomId")).longValue();
 
             deleteAccount(teacher, admin)
@@ -264,7 +288,7 @@ class ManageUsersApiTest {
         @Test
         @DisplayName("refuses a student who joined a class, and keeps the enrollment")
         void refusesEnrolledStudent() throws Exception {
-            Map<String, Object> classroom = createClass(registerTeacher());
+            Map<String, Object> classroom = createClass(setUpTeacher());
             Long classroomId = ((Number) classroom.get("classroomId")).longValue();
             User student = registerStudent();
             mockMvc.perform(post("/api/classes/join").contentType("application/json")

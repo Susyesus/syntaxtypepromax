@@ -10,6 +10,7 @@ import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
@@ -46,9 +47,9 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         }
 
         if (username != null && SecurityContextHolder.getContext().getAuthentication() == null) {
-            UserDetails userDetails = userDetailsService.loadUserByUsername(username);
+            UserDetails userDetails = loadAccount(username);
 
-            if (jwtUtil.validateToken(jwt) && isCurrentPasswordVersion(jwt, userDetails)) {
+            if (userDetails != null && jwtUtil.validateToken(jwt) && isCurrentPasswordVersion(jwt, userDetails)) {
                 // 🟡 Extract the role from the token. Tokens store the bare enum
                 // name (e.g. "STUDENT"), but Spring's hasRole/hasAnyRole checks
                 // expect the "ROLE_" prefix. Normalize so @PreAuthorize matches.
@@ -67,6 +68,19 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         }
 
         filterChain.doFilter(request, response);
+    }
+
+    /**
+     * Tokens name the account by username, which account setup can change and which
+     * a deleted account no longer has. Such a token is just not valid: thrown here,
+     * before Spring Security's error handling, the exception became a 500.
+     */
+    private UserDetails loadAccount(String username) {
+        try {
+            return userDetailsService.loadUserByUsername(username);
+        } catch (UsernameNotFoundException e) {
+            return null;
+        }
     }
 
     /**
