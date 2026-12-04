@@ -175,6 +175,16 @@ describe("mode order: Pre-Test, then N Practice rounds, then Post-Test", () => {
         expect(N).toBe(10);
     });
 
+    // The server refuses a Post-Test with fewer rounds (StudySessionRules). If
+    // the two numbers drift, students the browser lets through lose the test.
+    test("the server requires the same number of practice rounds", () => {
+        const java = require("fs").readFileSync(require("path").resolve(__dirname,
+            "../../../../backend/src/main/java/com/syntaxtype/demo/features/lesson/service/StudySessionRules.java"), "utf8");
+        const declared = java.match(/int REQUIRED_PRACTICE_ROUNDS = (\d+);/);
+        expect(declared).not.toBeNull();
+        expect(Number(declared[1])).toBe(N);
+    });
+
     test("a new student can start only the Pre-Test", () => {
         expect(modes.canStartMode(GAME.SNIPER, MODE.PRE_TEST)).toBe(true);
         expect(modes.getLockReason(GAME.SNIPER, MODE.PRACTICE)).toBe(LOCK.NEED_PRE_TEST);

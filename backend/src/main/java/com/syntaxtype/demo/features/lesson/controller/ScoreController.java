@@ -7,6 +7,7 @@ import com.syntaxtype.demo.core.security.CustomUserDetails;
 import com.syntaxtype.demo.features.lesson.repository.DrillAttemptRepository;
 import com.syntaxtype.demo.features.lesson.repository.ScoreRepository;
 import com.syntaxtype.demo.features.lesson.service.ScoreService;
+import com.syntaxtype.demo.features.lesson.service.StudySessionRules;
 import com.syntaxtype.demo.features.lesson.entity.BugMisses;
 import com.syntaxtype.demo.features.lesson.entity.DrillAttempt;
 import com.syntaxtype.demo.features.statistics.dto.DrillAttemptRequest;
@@ -48,6 +49,9 @@ public class ScoreController {
      */
     private static final Pattern TEST_SET_LABEL = Pattern.compile("^[a-z][a-z0-9-]{0,63}$");
 
+    /** The shape of the submission ids the browser makes: a UUID, or 16 to 64 letters, digits and hyphens. */
+    private static final Pattern SUBMISSION_ID = Pattern.compile("^[A-Za-z0-9-]{16,64}$");
+
     private final ScoreService scoreService;
     private final ScoreRepository scoreRepository;
     private final DrillAttemptRepository drillAttemptRepository;
@@ -55,6 +59,7 @@ public class ScoreController {
     private final UserStatisticsService userStatisticsService;
     private final AchievementEvaluatorService achievementEvaluatorService;
     private final UserRepository userRepository;
+    private final StudySessionRules studySessionRules;
 
     public ScoreController(ScoreService scoreService,
                            ScoreRepository scoreRepository,
@@ -62,7 +67,8 @@ public class ScoreController {
                            LeaderboardService leaderboardService,
                            UserStatisticsService userStatisticsService,
                            AchievementEvaluatorService achievementEvaluatorService,
-                           UserRepository userRepository) {
+                           UserRepository userRepository,
+                           StudySessionRules studySessionRules) {
         this.scoreService = scoreService;
         this.scoreRepository = scoreRepository;
         this.drillAttemptRepository = drillAttemptRepository;
@@ -70,6 +76,7 @@ public class ScoreController {
         this.userStatisticsService = userStatisticsService;
         this.achievementEvaluatorService = achievementEvaluatorService;
         this.userRepository = userRepository;
+        this.studySessionRules = studySessionRules;
     }
     /**
      * Aggregate of every user's scores — study data, so staff-only. Students
@@ -97,7 +104,12 @@ public class ScoreController {
 
     /**
      * Submit a game score with category.
-     * Saves to Score table always, updates Leaderboard only if new score is better.
+     * Saves to Score table, updates Leaderboard only if new score is better.
+     *
+     * A Pre-Test, Practice or Post-Test session must pass StudySessionRules
+     * first: 400 for numbers no game sends, 409 when a student's session is out
+     * of order. A repeat of an already saved submissionId gets a 200 and saves
+     * nothing, so the browser can retry safely.
      *
      * @param category The game category (BUG_SMASHER, SYNTAX_SAVER, CODE_CHALLENGES, etc.)
      * @param request The score submission data
@@ -125,9 +137,23 @@ public class ScoreController {
         // context, so it's detached. Re-load a managed instance inside this
         // request's transaction; UserStatistics uses @MapsId and would otherwise
         // throw "detached entity passed to persist" on a user's first session.
-        User user = userRepository.findById(userDetails.getUser().getUserId())
+        // The row stays locked until the transaction ends, so this account's
+        // submissions are checked, numbered and saved one at a time.
+        User user = userRepository.findByIdForUpdate(userDetails.getUser().getUserId())
                 .orElse(userDetails.getUser());
         String username = user.getUsername();
+
+        // A retry of a session that was already saved, e.g. after the response
+        // was lost on the way back. Answer as if it saved, and save nothing.
+        String submissionId = acceptedSubmissionId(request.getSubmissionId());
+        if (submissionId != null && scoreRepository.existsByUserAndSubmissionId(user, submissionId)) {
+            return ResponseEntity.ok(LeaderboardUpdateResult.builder()
+                    .success(true).isNewBest(false).rank(null).build());
+        }
+
+        // The study's order and number rules; throws 400 or 409 before anything is written.
+        StudySessionRules.Admission admission = studySessionRules.admit(user, categoryEnum, request);
+        String modeType = admission.modeType();
 
         int wpm        = Optional.ofNullable(request.getWpm()).orElse(0);
         int accuracy   = Optional.ofNullable(request.getAccuracy()).orElse(100);
@@ -143,11 +169,13 @@ public class ScoreController {
         score.setChallengeType(categoryEnum.name());
         score.setWpm(wpm);
         score.setAccuracy(accuracy);
-        score.setModeType(request.getModeType()); // PRE_TEST / PRACTICE / POST_TEST / null
+        score.setModeType(modeType); // PRE_TEST / PRACTICE / POST_TEST / null
+        score.setSessionNo(admission.sessionNo());
+        score.setSubmissionId(submissionId);
         score.setCorrectCount(correct);
         score.setTotalCount(total);
         score.setErrorCount(errors);
-        score.setTestSet(acceptedTestSet(request.getModeType(), request.getTestSet()));
+        score.setTestSet(acceptedTestSet(modeType, request.getTestSet()));
         score.setBugMisses(categoryEnum == Category.BUG_SMASHER ? BugMisses.from(request.getBugMisses()) : null);
         score.setSubmittedAt(LocalDateTime.now());
         score.setUser(user);
@@ -162,7 +190,7 @@ public class ScoreController {
         // record, so letting it set a best would let students grind the board
         // and undercut the Pre-Test/Post-Test assessment. XP, cumulative stats,
         // and badges below are still awarded for practice.
-        boolean isPractice = "PRACTICE".equalsIgnoreCase(request.getModeType());
+        boolean isPractice = "PRACTICE".equals(modeType);
         LeaderboardUpdateResult result = isPractice
                 ? LeaderboardUpdateResult.builder().success(true).isNewBest(false).rank(null).build()
                 : leaderboardService.updateLeaderboardIfBetter(
@@ -191,6 +219,16 @@ public class ScoreController {
         boolean isTest = "PRE_TEST".equalsIgnoreCase(modeType) || "POST_TEST".equalsIgnoreCase(modeType);
         if (!isTest || testSet == null) return null;
         return TEST_SET_LABEL.matcher(testSet).matches() ? testSet : null;
+    }
+
+    /**
+     * The submission id to store, or null when it is missing or malformed. A
+     * bad id is dropped rather than rejected, like a bad set label: the session
+     * still saves, it just can't be recognised if it is sent again.
+     */
+    public static String acceptedSubmissionId(String submissionId) {
+        if (submissionId == null) return null;
+        return SUBMISSION_ID.matcher(submissionId).matches() ? submissionId : null;
     }
 
     /**

@@ -71,7 +71,7 @@ export default function SyntaxSniper() {
     const isDark = theme.palette.mode === "dark";
     const navigate = useNavigate();
 
-    const { submitScore, submitSuccess, submitMessage, snackbarOpen, setSnackbarOpen } = useScoreSubmission();
+    const { submitScore, submitSeverity, submitMessage, snackbarOpen, setSnackbarOpen } = useScoreSubmission();
 
     const [view, setView] = useState("mode"); // mode | playing | done
     const [mode, setMode] = useState(null);
@@ -541,7 +541,7 @@ export default function SyntaxSniper() {
             onClose={() => setSnackbarOpen(false)}
             anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
         >
-            <Alert onClose={() => setSnackbarOpen(false)} severity={submitSuccess ? "success" : "error"} sx={{ width: "100%" }}>
+            <Alert onClose={() => setSnackbarOpen(false)} severity={submitSeverity} sx={{ width: "100%" }}>
                 {submitMessage}
             </Alert>
         </Snackbar>

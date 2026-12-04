@@ -51,6 +51,18 @@ public class Score {
     @Embedded
     private BugMisses bugMisses;
 
+    // This session's number among the student's sessions of the same mode in
+    // the same game, counted when it was saved: Practice 1, 2, 3 and so on.
+    // Null for plays without a mode, and for rows saved before December 2026,
+    // which sessions.csv numbers from the rows instead. See StudySessionRules.
+    private Integer sessionNo;
+
+    // The id the browser gave this submission, so a retried request saves the
+    // session once. Not part of the score, so it never goes out in the JSON.
+    @Column(length = 64)
+    @JsonIgnore
+    private String submissionId;
+
     private LocalDateTime submittedAt = LocalDateTime.now();
 
     @ManyToOne(fetch = FetchType.LAZY)
@@ -166,6 +178,22 @@ public class Score {
 
     public void setBugMisses(BugMisses bugMisses) {
         this.bugMisses = bugMisses;
+    }
+
+    public Integer getSessionNo() {
+        return sessionNo;
+    }
+
+    public void setSessionNo(Integer sessionNo) {
+        this.sessionNo = sessionNo;
+    }
+
+    public String getSubmissionId() {
+        return submissionId;
+    }
+
+    public void setSubmissionId(String submissionId) {
+        this.submissionId = submissionId;
     }
 
     public LocalDateTime getSubmittedAt() {

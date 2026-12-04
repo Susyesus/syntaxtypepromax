@@ -7,10 +7,12 @@ import com.syntaxtype.demo.features.lesson.entity.BugMisses;
 import com.syntaxtype.demo.features.lesson.entity.Score;
 import com.syntaxtype.demo.features.lesson.repository.DrillAttemptRepository;
 import com.syntaxtype.demo.features.lesson.repository.ScoreRepository;
+import com.syntaxtype.demo.features.lesson.service.StudySessionRules;
 import com.syntaxtype.demo.features.statistics.entity.Leaderboard;
 import com.syntaxtype.demo.features.statistics.repository.LeaderboardRepository;
 import com.syntaxtype.demo.features.user.entity.User;
 import com.syntaxtype.demo.features.user.repository.UserRepository;
+import com.syntaxtype.demo.support.StudyProgress;
 import com.syntaxtype.demo.support.TestAccounts;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -188,14 +190,21 @@ class BugSmasherCategoryTest {
     @Test
     @DisplayName("a Bug Smasher session that sends no breakdown stores null, not zeros")
     void missingBreakdownIsNull() throws Exception {
+        StudyProgress.preTestTaken(scoreRepository, student, "BUG_SMASHER");
         submit("BUG_SMASHER", "PRACTICE", "null");
-        assertThat(onlyScore().getBugMisses()).isNull();
+
+        Score practice = scoreRepository.findAll().stream()
+                .filter(s -> "PRACTICE".equals(s.getModeType()))
+                .findFirst().orElseThrow();
+        assertThat(practice.getBugMisses()).isNull();
     }
 
     @Test
     @DisplayName("progress.csv joins a FALLING_WORDS Pre-Test and a BUG_SMASHER Post-Test into one row")
     void progressJoinsOldAndNewLabels() throws Exception {
         submit("FALLING_WORDS", "PRE_TEST", "null");
+        // The server counts the FALLING_WORDS Pre-Test as Bug Smasher's, or it would refuse this Post-Test.
+        StudyProgress.practised(scoreRepository, student, "BUG_SMASHER", StudySessionRules.REQUIRED_PRACTICE_ROUNDS);
         submit("BUG_SMASHER", "POST_TEST", "{}");
 
         String csv = mockMvc.perform(get("/api/analytics/progress.csv").with(as(teacher)))

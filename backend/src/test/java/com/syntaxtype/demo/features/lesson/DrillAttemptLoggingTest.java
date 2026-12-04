@@ -7,6 +7,7 @@ import com.syntaxtype.demo.features.lesson.repository.DrillAttemptRepository;
 import com.syntaxtype.demo.features.lesson.repository.ScoreRepository;
 import com.syntaxtype.demo.features.user.entity.User;
 import com.syntaxtype.demo.features.user.repository.UserRepository;
+import com.syntaxtype.demo.support.StudyProgress;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -81,8 +82,8 @@ class DrillAttemptLoggingTest {
     void storesPerDrillDetail() throws Exception {
         String body = """
                 {
-                  "score": 320, "accuracy": 67, "wpm": 0, "modeType": "PRE_TEST",
-                  "correctCount": 2, "totalCount": 3, "errorCount": 4,
+                  "score": 320, "accuracy": 67, "wpm": 0, "modeType": "PRE_TEST", "timeSpent": 38,
+                  "correctCount": 6, "totalCount": 10, "errorCount": 4,
                   "drills": [
                     {"itemId":"P-01","difficulty":"easy","cleared":true,"timeMs":4200,"misses":0},
                     {"itemId":"P-02","difficulty":"easy","cleared":false,"timeMs":25000,"misses":3,
@@ -115,9 +116,10 @@ class DrillAttemptLoggingTest {
     @Test
     @DisplayName("a cleared drill never carries an error category, even if the client sends one")
     void clearedDrillsHaveNoErrorCategory() throws Exception {
+        StudyProgress.preTestTaken(scoreRepository, student, "SYNTAX_SAVER");
         String body = """
                 {
-                  "score": 100, "accuracy": 100, "wpm": 0, "modeType": "PRACTICE",
+                  "score": 100, "accuracy": 100, "wpm": 0, "modeType": "PRACTICE", "timeSpent": 3,
                   "drills": [
                     {"itemId":"P-01","cleared":true,"timeMs":3000,"misses":0,
                      "errorCategory":"missing-semicolon"}
@@ -138,8 +140,9 @@ class DrillAttemptLoggingTest {
     @Test
     @DisplayName("a submission with no drill list still saves the session")
     void submissionWithoutDrillsStillWorks() throws Exception {
+        StudyProgress.readyForPostTest(scoreRepository, student, "FALLING_WORDS");
         String body = """
-                {"score": 250, "accuracy": 90, "wpm": 42, "modeType": "POST_TEST",
+                {"score": 250, "accuracy": 90, "wpm": 42, "modeType": "POST_TEST", "timeSpent": 60,
                  "correctCount": 5, "totalCount": 6, "errorCount": 1}
                 """;
 
@@ -148,15 +151,16 @@ class DrillAttemptLoggingTest {
                         .with(asStudent()))
                 .andExpect(status().isOk());
 
-        assertThat(scoreRepository.findAll()).hasSize(1);
+        assertThat(scoreRepository.findAll()).filteredOn(s -> "POST_TEST".equals(s.getModeType())).hasSize(1);
         assertThat(drillAttemptRepository.findAll()).isEmpty();
     }
 
     @Test
     @DisplayName("an empty drill list is not an error")
     void emptyDrillListIsAccepted() throws Exception {
+        StudyProgress.preTestTaken(scoreRepository, student, "SYNTAX_SAVER");
         String body = """
-                {"score": 10, "accuracy": 100, "wpm": 0, "modeType": "PRACTICE", "drills": []}
+                {"score": 10, "accuracy": 100, "wpm": 0, "modeType": "PRACTICE", "timeSpent": 5, "drills": []}
                 """;
 
         mockMvc.perform(post("/api/scores/SYNTAX_SAVER")
@@ -164,7 +168,7 @@ class DrillAttemptLoggingTest {
                         .with(asStudent()))
                 .andExpect(status().isOk());
 
-        assertThat(scoreRepository.findAll()).hasSize(1);
+        assertThat(scoreRepository.findAll()).filteredOn(s -> "PRACTICE".equals(s.getModeType())).hasSize(1);
         assertThat(drillAttemptRepository.findAll()).isEmpty();
     }
 
@@ -175,7 +179,7 @@ class DrillAttemptLoggingTest {
         // make the session order unreconstructable.
         String body = """
                 {
-                  "score": 50, "accuracy": 50, "wpm": 0, "modeType": "PRE_TEST",
+                  "score": 50, "accuracy": 50, "wpm": 0, "modeType": "PRE_TEST", "timeSpent": 3,
                   "drills": [
                     {"itemId":"A","position":1,"cleared":true,"timeMs":1000},
                     {"itemId":"B","position":1,"cleared":true,"timeMs":2000}

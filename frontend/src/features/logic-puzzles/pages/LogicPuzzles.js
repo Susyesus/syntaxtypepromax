@@ -38,7 +38,7 @@ export default function LogicPuzzles() {
     const [correct, setCorrect] = useState(0);
     const [perConstruct, setPerConstruct] = useState({});
 
-    const { submitScore, submitMessage, submitSuccess, snackbarOpen, setSnackbarOpen } =
+    const { submitScore, submitMessage, submitSeverity, snackbarOpen, setSnackbarOpen } =
         useScoreSubmission();
 
     const puzzle = deck[index] ?? null;
@@ -253,7 +253,7 @@ export default function LogicPuzzles() {
                 autoHideDuration={4000}
                 onClose={() => setSnackbarOpen(false)}
             >
-                <Alert severity={submitSuccess ? "success" : "error"} onClose={() => setSnackbarOpen(false)}>
+                <Alert severity={submitSeverity} onClose={() => setSnackbarOpen(false)}>
                     {submitMessage}
                 </Alert>
             </Snackbar>

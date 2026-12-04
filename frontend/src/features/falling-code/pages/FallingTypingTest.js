@@ -196,7 +196,7 @@ const FallingTypingTest = () => {
     useEffect(() => { selectedChallengeRef.current = selectedChallenge; }, [selectedChallenge]);
     useEffect(() => { modeRef.current = mode; }, [mode]);
 
-    const { submitScore, submitMessage, submitSuccess, snackbarOpen, setSnackbarOpen } =
+    const { submitScore, submitMessage, submitSeverity, snackbarOpen, setSnackbarOpen } =
         useScoreSubmission();
 
     // Must come after submitScore is declared.
@@ -1668,7 +1668,7 @@ const FallingTypingTest = () => {
                 onClose={() => setSnackbarOpen(false)}
                 anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
             >
-                <Alert onClose={() => setSnackbarOpen(false)} severity={submitSuccess ? "success" : "error"} sx={{ width: "100%" }}>
+                <Alert onClose={() => setSnackbarOpen(false)} severity={submitSeverity} sx={{ width: "100%" }}>
                     {submitMessage}
                 </Alert>
             </Snackbar>

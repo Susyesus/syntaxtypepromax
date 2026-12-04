@@ -74,6 +74,13 @@ public class ScoreSubmissionRequest {
     private String testSet;
 
     /**
+     * An id the browser makes once per finished session, e.g. a UUID, and
+     * sends again on every retry. A second request with an id the account has
+     * already used saves nothing and gets the same 200. Optional.
+     */
+    private String submissionId;
+
+    /**
      * Bug Smasher only: bugs missed this session by error category, keyed by
      * the banks' tags, e.g. {"missing-terminator": 2, "other": 0}. Optional;
      * ignored for every other category. See BugMisses.

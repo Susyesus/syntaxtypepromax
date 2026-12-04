@@ -296,7 +296,7 @@ class SessionsCsvTest {
         User ana = student("csv-ana-", "Ana", "Cruz", "BSIT-2A");
         mockMvc.perform(post("/api/scores/SYNTAX_SAVER")
                         .contentType("application/json").content("""
-                                {"score": 100, "accuracy": 75, "wpm": 0, "modeType": "PRACTICE",
+                                {"score": 100, "accuracy": 75, "wpm": 0, "modeType": "PRE_TEST", "timeSpent": 2,
                                  "correctCount": 3, "totalCount": 4, "errorCount": 1,
                                  "drills": [{"itemId":"T2-01","cleared":true,"timeMs":2000}]}""")
                         .with(as(ana)))
