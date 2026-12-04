@@ -13,6 +13,12 @@ import ArrowForwardIcon from "@mui/icons-material/ArrowForward";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import TrendingUpIcon from "@mui/icons-material/TrendingUp";
 import { practiceBank, testBank, enemies } from "../data/translationPrompts";
+import {
+    translationTestSet, translationTestSetId, promptsPerEnemy, enemyIndexAt,
+    promptsForEnemy, testHitDamage,
+} from "../data/translationTestRun";
+import { shuffledWith } from "../../../shared/assessment/testSets";
+import { sessionCounts, sessionSeconds } from "../../../shared/assessment/sessionCounts";
 import { useGameBanks } from "../../../shared/api/useGameBanks";
 import { tokensEqual } from "../../../shared/utils/codeCompare";
 import ModePickerCard from "../../../shared/assessment/ModePickerCard";
@@ -24,10 +30,11 @@ import {
 /**
  * Translation Terminal — English→C combat.
  *
- * Flow: mode picker → enemy picker → combat → victory/defeat results.
- * Mode determines (a) which prompt bank is in play, (b) attempt limit, and
- * (c) the remarks tier on the result screen. `enemies` is shared across modes
- * — only the prompt content differs.
+ * Practice: mode picker → enemy picker → combat → victory/defeat results, with
+ * random prompts until the enemy or the student runs out of HP.
+ * Pre-Test / Post-Test: mode picker → a fixed run of the same prompts for
+ * everyone (see translationTestRun.js) → "Test complete". The run always lasts
+ * every prompt; running out of HP does not end it.
  */
 
 const ROUND_SECONDS = 20;
@@ -66,6 +73,27 @@ export default function TranslationTerminal() {
     const [promptsCorrect, setPromptsCorrect] = useState(0);
     const [recorded, setRecorded] = useState(false);
     const [pasteBlocked, setPasteBlocked] = useState(false);
+    // Pre/Post-Test only: { prompts, perEnemy, setId }, and how far through the
+    // run the student is. Mirrored in refs because the round timer calls onMiss
+    // from an interval.
+    const [testRun, setTestRun] = useState(null);
+    const [testPos, setTestPos] = useState(0);
+    const [enemiesDefeated, setEnemiesDefeated] = useState(0);
+    const testRunRef = useRef(null);
+    const testPosRef = useRef(0);
+    // Time on task (SDD 3.1.4): each prompt runs from when it appears to when
+    // it is answered or times out, and the run's time is the sum of those.
+    const answerMsRef = useRef(0);
+    const promptShownAtRef = useRef(0);
+    const startRunClock = () => {
+        answerMsRef.current = 0;
+        promptShownAtRef.current = Date.now();
+    };
+    const clockPrompt = () => {
+        const now = Date.now();
+        answerMsRef.current += Math.max(0, now - promptShownAtRef.current);
+        promptShownAtRef.current = now;
+    };
 
     const navigate = useNavigate();
     const { submitScore, submitSuccess, submitMessage, snackbarOpen, setSnackbarOpen } = useScoreSubmission();
@@ -100,14 +128,62 @@ export default function TranslationTerminal() {
     const bank = mode === MODE.PRACTICE ? banks.practice : banks.test;
 
     // Practice lets the student choose their opponent (difficulty). Pre-Test and
-    // Post-Test are standardized assessments — everyone faces the same sequence
-    // starting from the first enemy, so no difficulty selection is offered.
+    // Post-Test are standardized assessments — everyone answers the same fixed
+    // prompts against the same enemies, so no difficulty selection is offered.
     const proceedToPlay = (m) => {
         if (m === MODE.PRACTICE) {
             setView("picker");
         } else {
-            startCombat(0);
+            startTest();
         }
+    };
+
+    const startTest = () => {
+        const set = translationTestSet(banks.test);
+        const run = {
+            prompts: shuffledWith(set),
+            perEnemy: promptsPerEnemy(set.length, enemies.length),
+            setId: translationTestSetId(set),
+        };
+        testRunRef.current = run;
+        testPosRef.current = 0;
+        setTestRun(run);
+        setTestPos(0);
+        setEnemiesDefeated(0);
+        setEnemyIdx(0);
+        setEnemyHp(enemies[0].hp);
+        setPlayerHp(playerMaxHp);
+        setCombo(0);
+        setPromptsAnswered(0);
+        setPromptsCorrect(0);
+        setRecorded(false);
+        setPrompt(run.prompts[0]);
+        setAnswer("");
+        setTime(ROUND_SECONDS);
+        setView("combat");
+        startRunClock();
+        setTimeout(() => inputRef.current?.focus(), 50);
+    };
+
+    // Next prompt of the fixed run, a fresh enemy every `perEnemy` prompts, and
+    // the end of the test after the last prompt — never earlier.
+    const advanceTest = () => {
+        const run = testRunRef.current;
+        const next = testPosRef.current + 1;
+        if (next >= run.prompts.length) {
+            setView("complete");
+            return;
+        }
+        testPosRef.current = next;
+        setTestPos(next);
+        if (next % run.perEnemy === 0) {
+            const idx = enemyIndexAt(next, run.perEnemy, enemies.length);
+            setEnemyIdx(idx);
+            setEnemyHp(enemies[idx].hp);
+        }
+        setPrompt(run.prompts[next]);
+        setAnswer("");
+        setTime(ROUND_SECONDS);
     };
 
     const onPickMode = (m) => {
@@ -137,6 +213,8 @@ export default function TranslationTerminal() {
     const startCombat = (idx) => {
         const e = enemies[idx];
         if (!e) return;
+        testRunRef.current = null;
+        setTestRun(null);
         setEnemyIdx(idx);
         setEnemyHp(e.hp);
         setPlayerHp(playerMaxHp);
@@ -151,6 +229,7 @@ export default function TranslationTerminal() {
         setAnswer("");
         setTime(ROUND_SECONDS);
         setView("combat");
+        startRunClock();
         setTimeout(() => inputRef.current?.focus(), 50);
     };
 
@@ -163,7 +242,15 @@ export default function TranslationTerminal() {
         if (!canStartMode(GAME.TRANSLATION, mode)) return;
         startCombat(idx);
     };
-    const restart = () => playNextRound(enemyIdx);
+    // A test retaken after a teacher reset replays the fixed run, not a
+    // Practice-style fight.
+    const restart = () => {
+        if (mode === MODE.PRACTICE) {
+            playNextRound(enemyIdx);
+        } else if (canStartMode(GAME.TRANSLATION, mode)) {
+            startTest();
+        }
+    };
 
     const backToModePicker = () => {
         setView("mode");
@@ -188,11 +275,19 @@ export default function TranslationTerminal() {
 
     const onMiss = (timeout) => {
         if (viewRef.current !== "combat") return;
+        clockPrompt();
         const dmg = enemy.attack;
         setFlash("miss");
         setTimeout(() => setFlash(null), 300);
         setCombo(0);
         setPromptsAnswered((n) => n + 1);
+        const run = testRunRef.current;
+        if (run) {
+            const attacker = enemies[enemyIndexAt(testPosRef.current, run.perEnemy, enemies.length)];
+            setPlayerHp((prev) => Math.max(0, prev - attacker.attack));
+            advanceTest();
+            return;
+        }
         setPlayerHp((prev) => {
             const next = Math.max(0, prev - dmg);
             if (next === 0) setView("defeat");
@@ -235,7 +330,25 @@ export default function TranslationTerminal() {
 
     const onSubmit = () => {
         if (view !== "combat" || !prompt) return;
+        const run = testRunRef.current;
+        if (run && tokensEqual(prompt.solution, answer)) {
+            clockPrompt();
+            const pos = testPosRef.current;
+            const idx = enemyIndexAt(pos, run.perEnemy, enemies.length);
+            const dmg = testHitDamage(enemies[idx], promptsForEnemy(idx, run.prompts.length, run.perEnemy));
+            const left = Math.max(0, enemyHp - dmg);
+            if (enemyHp > 0 && left === 0) setEnemiesDefeated((n) => n + 1);
+            setEnemyHp(left);
+            setCombo(combo + 1);
+            setFlash("hit");
+            setTimeout(() => setFlash(null), 300);
+            setPromptsAnswered((n) => n + 1);
+            setPromptsCorrect((n) => n + 1);
+            advanceTest();
+            return;
+        }
         if (tokensEqual(prompt.solution, answer)) {
+            clockPrompt();
             const newCombo = combo + 1;
             const multiplier = 1 + Math.floor(newCombo / 3);
             const dmg = prompt.damage * multiplier;
@@ -268,11 +381,14 @@ export default function TranslationTerminal() {
         }
     };
 
-    // Record the run once when entering victory/defeat. Score = HP remaining +
-    // 5 × prompts cleared correctly. Percent = correct / answered for remarks.
+    // Record the run once when it ends. Score = HP remaining + 5 × prompts
+    // cleared correctly + 50 for beating every enemy. Percent = correct /
+    // answered for remarks.
     useEffect(() => {
-        if ((view === "victory" || view === "defeat") && !recordedRef.current && mode) {
-            const score = playerHp + promptsCorrect * 5 + (view === "victory" ? 50 : 0);
+        const ended = view === "victory" || view === "defeat" || view === "complete";
+        if (ended && !recordedRef.current && mode) {
+            const beatAll = view === "victory" || (view === "complete" && enemiesDefeated === enemies.length);
+            const score = playerHp + promptsCorrect * 5 + (beatAll ? 50 : 0);
             const percent = promptsAnswered === 0
                 ? 0
                 : Math.round((promptsCorrect / promptsAnswered) * 100);
@@ -284,13 +400,13 @@ export default function TranslationTerminal() {
             submitScore("CODE_CHALLENGES", {
                 score, accuracy: percent, wpm: 0,
                 modeType: mode,                              // PRE_TEST / PRACTICE / POST_TEST
-                correctCount: promptsCorrect,                // C code recalled correctly
-                totalCount: promptsAnswered,                 // prompts attempted
-                errorCount: promptsAnswered - promptsCorrect, // recall misses
+                ...sessionCounts(promptsCorrect, promptsAnswered - promptsCorrect), // prompts
+                timeSpent: sessionSeconds(answerMsRef.current),
+                testSet: testRunRef.current?.setId ?? null,  // fixed Pre/Post set; null in Practice
             });
             setRecorded(true);
         }
-    }, [view, mode, playerHp, promptsAnswered, promptsCorrect, enemy]);
+    }, [view, mode, playerHp, promptsAnswered, promptsCorrect, enemy, enemiesDefeated]);
 
     // ─── Tutorial slides ──────────────────────────────────────────────────────
     const renderTutorial = () => {
@@ -556,7 +672,8 @@ export default function TranslationTerminal() {
                         game={GAME.TRANSLATION}
                         onPick={onPickMode}
                         title="Translation Terminal — pick a mode"
-                        subtitle="Practice uses a separate prompt bank from Pre-Test / Post-Test, so drilling won't leak the test answers."
+                        subtitle="Practice uses a separate prompt bank from Pre-Test / Post-Test, so drilling won't leak the test answers. Pre-Test and Post-Test give everyone the same 16 prompts, 4 per enemy, and you answer all of them."
+                        ready={!banks.loading}
                     />
                 )}
 
@@ -661,7 +778,7 @@ export default function TranslationTerminal() {
                                             sx={{ height: 8, borderRadius: 4 }}
                                         />
                                     </Box>
-                                    {combo > 0 && (
+                                    {combo > 0 && !testRun && (
                                         <Chip
                                             icon={<FlashOnIcon />}
                                             label={`${combo}x combo`}
@@ -678,6 +795,19 @@ export default function TranslationTerminal() {
                                     sx={{ mb: 2, height: 4, borderRadius: 2 }}
                                 />
 
+                                {testRun && playerHp === 0 && (
+                                    <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1 }}>
+                                        Out of HP — the test keeps going until you have answered every prompt.
+                                    </Typography>
+                                )}
+                                {testRun && (
+                                    <Chip
+                                        size="small"
+                                        variant="outlined"
+                                        label={`Prompt ${testPos + 1} / ${testRun.prompts.length}`}
+                                        sx={{ float: "right" }}
+                                    />
+                                )}
                                 <Typography variant="overline" color="text.secondary">Prompt</Typography>
                                 <Typography variant="h6" sx={{ mb: 2 }}>{prompt.prompt}</Typography>
 
@@ -721,11 +851,11 @@ export default function TranslationTerminal() {
                     </Stack>
                 )}
 
-                {(view === "victory" || view === "defeat") && (
+                {(view === "victory" || view === "defeat" || view === "complete") && (
                     <Card>
                         <CardContent sx={{ textAlign: "center", py: 6 }}>
                             <Typography variant="h4" sx={{ fontFamily: "'Pixelify Sans', sans-serif", mb: 1 }}>
-                                {view === "victory" ? "Victory!" : "Defeated."}
+                                {view === "victory" ? "Victory!" : view === "defeat" ? "Defeated." : "Test complete"}
                             </Typography>
                             <Alert
                                 severity={remark.tone}
@@ -741,7 +871,9 @@ export default function TranslationTerminal() {
                             <Typography sx={{ mb: 3 }}>
                                 {view === "victory"
                                     ? `You defeated the ${enemy?.name} — ${promptsCorrect}/${promptsAnswered} prompts correct.`
-                                    : `The ${enemy?.name} got the better of you. ${promptsCorrect}/${promptsAnswered} prompts cleared.`}
+                                    : view === "defeat"
+                                        ? `The ${enemy?.name} got the better of you. ${promptsCorrect}/${promptsAnswered} prompts cleared.`
+                                        : `${promptsCorrect}/${promptsAnswered} prompts correct · ${enemiesDefeated}/${enemies.length} enemies defeated.`}
                             </Typography>
 
                             {mode && stats.count > 1 && (

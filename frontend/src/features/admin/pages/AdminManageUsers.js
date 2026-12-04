@@ -1,6 +1,7 @@
 // src/components/AdminManageUsers.js
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
+import { API_BASE } from '../../../shared/api/client';
 import { getAuthToken } from '../../../shared/auth/AuthUtils';
 
 // Material-UI Imports
@@ -31,6 +32,7 @@ import {
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
 import { visuallyHidden } from '@mui/utils';
+import { accountLabel, deleteFailureMessage } from '../data/accountDeletion';
 
 const AdminManageUsers = () => {
     const [activeTab, setActiveTab] = useState('USERS'); // 'STUDENT', 'TEACHER', or 'USERS'
@@ -39,6 +41,8 @@ const AdminManageUsers = () => {
     const [error, setError] = useState(null);
     const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
     const [userToDelete, setUserToDelete] = useState(null);
+    const [deleting, setDeleting] = useState(false);
+    const [deleteError, setDeleteError] = useState(null);
     const [createTeacherOpen, setCreateTeacherOpen] = useState(false);
     const [newTeacherUsername, setNewTeacherUsername] = useState('');
     const [newTeacherEmail, setNewTeacherEmail] = useState('');
@@ -68,7 +72,7 @@ const AdminManageUsers = () => {
         try {
             let responseData;
             if (activeTab === 'STUDENT') {
-                const response = await axios.get(`/api/students`, {
+                const response = await axios.get(`${API_BASE}/api/students`, {
                     headers: {
                         Authorization: `Bearer ${token}`
                     }
@@ -87,11 +91,11 @@ const AdminManageUsers = () => {
                     username: studentProfile.user?.username,
                     email: studentProfile.user?.email,
                     userRole: studentProfile.user?.userRole,
-                    isTempPassword: studentProfile.user?.isTempPassword,
+                    isTempPassword: studentProfile.user?.tempPassword,
                     createdAt: studentProfile.user?.createdAt
                 }));
             } else if (activeTab === 'TEACHER') {
-                const response = await axios.get(`/api/teachers`, {
+                const response = await axios.get(`${API_BASE}/api/teachers`, {
                     headers: {
                         Authorization: `Bearer ${token}`
                     }
@@ -107,11 +111,11 @@ const AdminManageUsers = () => {
                     username: teacherProfile.user?.username,
                     email: teacherProfile.user?.email,
                     userRole: teacherProfile.user?.userRole,
-                    isTempPassword: teacherProfile.user?.isTempPassword,
+                    isTempPassword: teacherProfile.user?.tempPassword,
                     createdAt: teacherProfile.user?.createdAt
                 }));
             } else if (activeTab === 'USERS') {
-                const response = await axios.get(`/api/users`, { // Endpoint to fetch all users
+                const response = await axios.get(`${API_BASE}/api/users`, { // Endpoint to fetch all users
                     headers: {
                         Authorization: `Bearer ${token}`
                     }
@@ -123,7 +127,7 @@ const AdminManageUsers = () => {
                     username: user.username,
                     email: user.email,
                     userRole: user.userRole,
-                    isTempPassword: user.isTempPassword,
+                    isTempPassword: user.tempPassword,
                     createdAt: user.createdAt
                 }));
             }
@@ -175,11 +179,11 @@ const AdminManageUsers = () => {
                 try {
                     let profileEndpoint = '';
                     if (userRole === 'STUDENT') {
-                        profileEndpoint = `/api/students/user/${userId}`;
+                        profileEndpoint = `${API_BASE}/api/students/user/${userId}`;
                     } else if (userRole === 'TEACHER') {
-                        profileEndpoint = `/api/teachers/user/${userId}`;
+                        profileEndpoint = `${API_BASE}/api/teachers/user/${userId}`;
                     } else if (userRole === 'ADMIN') {
-                        profileEndpoint = `/api/admins/user/${userId}`; // Assumes this endpoint exists
+                        profileEndpoint = `${API_BASE}/api/admins/user/${userId}`;
                     }
 
                     if (profileEndpoint) {
@@ -269,42 +273,38 @@ const AdminManageUsers = () => {
 
     const handleDeleteClick = (user) => {
         setUserToDelete(user);
+        setDeleteError(null);
         setDeleteConfirmOpen(true);
     };
 
     const handleCloseDeleteConfirm = () => {
+        if (deleting) return;
         setDeleteConfirmOpen(false);
         setUserToDelete(null);
+        setDeleteError(null);
     };
 
     const confirmDelete = async () => {
         if (!userToDelete) return;
 
-        setLoading(true);
-        setError(null);
+        setDeleting(true);
+        setDeleteError(null);
         const token = getAuthToken();
 
         try {
-            // Delete the associated User entity, which should cascade to Student/Teacher
-            const deleteEndpoint = `/api/users/${userToDelete.userId}`;
-
-            await axios.delete(deleteEndpoint, {
+            await axios.delete(`${API_BASE}/api/users/${userToDelete.userId}`, {
                 headers: {
                     Authorization: `Bearer ${token}`
                 }
             });
-
-            handleCloseDeleteConfirm();
+            setDeleteConfirmOpen(false);
+            setUserToDelete(null);
             await fetchUsersByRole();
-
         } catch (err) {
             console.error(`Failed to delete user:`, err);
-            setError(`Failed to delete user. Please try again.`);
-            if (err.response && err.response.status === 403) {
-                setError("You do not have permission to perform this action.");
-            }
+            setDeleteError(deleteFailureMessage(err));
         } finally {
-            setLoading(false);
+            setDeleting(false);
         }
     };
 
@@ -356,7 +356,7 @@ const AdminManageUsers = () => {
         const token = getAuthToken();
 
         try {
-            const response = await axios.post('/api/auth/register/teacher', {
+            await axios.post(`${API_BASE}/api/auth/register/teacher`, {
                 username: newTeacherUsername,
                 email: newTeacherEmail,
                 password: newTeacherPassword
@@ -447,7 +447,7 @@ const AdminManageUsers = () => {
                             sx={getTabButtonStyle('USERS')}
                             disabled={activeTab === 'USERS'}
                         >
-+                            All Users
+                            All Users
                         </Button>
                     </Box>
                     <Button
@@ -475,7 +475,7 @@ const AdminManageUsers = () => {
                             <Table aria-label="collapsible table">
                                 <TableHead sx={{ backgroundColor: '#e5e7eb' }}>
                                     <TableRow>
-                                        <TableCell /> {/* For expand/collapse icon */}
+                                        <TableCell />{/* For expand/collapse icon */}
                                         <TableCell sx={{ color: '#374151', fontWeight: 'bold' }}>
                                             {activeTab === 'STUDENT' ? 'Student ID' :
                                              activeTab === 'TEACHER' ? 'Teacher ID' : 'User ID'}
@@ -587,7 +587,7 @@ const AdminManageUsers = () => {
                                             <TableCell 
                                                 style={{ paddingBottom: 0, paddingTop: 0 }} 
                                                 colSpan={ activeTab === 'STUDENT' ? 10 
-                                                        : activeTab === 'TEACHER' ? 6 
+                                                        : activeTab === 'TEACHER' ? 7
                                                         : 8 /* USER tab has 8 columns including icon */
                                                 }
                                             >
@@ -649,16 +649,17 @@ const AdminManageUsers = () => {
             >
                 <DialogTitle id="alert-dialog-title">{"Confirm Deletion"}</DialogTitle>
                 <DialogContent>
+                    {deleteError && <Alert severity="error" sx={{ mb: 2 }}>{deleteError}</Alert>}
                     <DialogContentText id="alert-dialog-description">
-                        Are you sure you want to delete the user "{userToDelete?.firstName} {userToDelete?.lastName}"? This action cannot be undone.
+                        Are you sure you want to delete the account "{accountLabel(userToDelete)}"? This action cannot be undone.
                     </DialogContentText>
                 </DialogContent>
                 <DialogActions>
-                    <Button onClick={handleCloseDeleteConfirm} color="primary" sx={{ textTransform: 'none' }}>
+                    <Button onClick={handleCloseDeleteConfirm} color="primary" disabled={deleting} sx={{ textTransform: 'none' }}>
                         Cancel
                     </Button>
-                    <Button onClick={confirmDelete} color="error" autoFocus sx={{ textTransform: 'none' }}>
-                        Delete
+                    <Button onClick={confirmDelete} color="error" autoFocus disabled={deleting} sx={{ textTransform: 'none' }}>
+                        {deleting ? 'Deleting…' : 'Delete'}
                     </Button>
                 </DialogActions>
             </Dialog>

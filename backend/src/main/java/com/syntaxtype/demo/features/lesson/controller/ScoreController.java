@@ -7,6 +7,7 @@ import com.syntaxtype.demo.core.security.CustomUserDetails;
 import com.syntaxtype.demo.features.lesson.repository.DrillAttemptRepository;
 import com.syntaxtype.demo.features.lesson.repository.ScoreRepository;
 import com.syntaxtype.demo.features.lesson.service.ScoreService;
+import com.syntaxtype.demo.features.lesson.entity.BugMisses;
 import com.syntaxtype.demo.features.lesson.entity.DrillAttempt;
 import com.syntaxtype.demo.features.statistics.dto.DrillAttemptRequest;
 import com.syntaxtype.demo.features.statistics.service.AchievementEvaluatorService;
@@ -26,6 +27,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 @RestController
 @RequestMapping("/api/scores")
@@ -33,11 +35,18 @@ public class ScoreController {
 
     /**
      * Upper bound on per-drill rows accepted in one submission (Objective 2.3).
-     * A session is six drills; the ceiling is generous enough for any future
-     * bank and low enough that a crafted request cannot write unbounded rows
-     * into the table the study reads.
+     * A session is 6 drills in Practice and 20 in a Pre/Post-Test; the ceiling
+     * is generous enough for any future bank and low enough that a crafted
+     * request cannot write unbounded rows into the table the study reads.
      */
     private static final int MAX_DRILLS_PER_SUBMISSION = 200;
+
+    /**
+     * The shape of the set labels the games send: lowercase letters, digits and
+     * hyphens, starting with a letter. The leading letter also stops a value
+     * from being read as a formula when the CSV exports open in a spreadsheet.
+     */
+    private static final Pattern TEST_SET_LABEL = Pattern.compile("^[a-z][a-z0-9-]{0,63}$");
 
     private final ScoreService scoreService;
     private final ScoreRepository scoreRepository;
@@ -90,7 +99,7 @@ public class ScoreController {
      * Submit a game score with category.
      * Saves to Score table always, updates Leaderboard only if new score is better.
      *
-     * @param category The game category (TYPING_TESTS, FALLING_WORDS, GALAXY, GRID, etc.)
+     * @param category The game category (BUG_SMASHER, SYNTAX_SAVER, CODE_CHALLENGES, etc.)
      * @param request The score submission data
      * @param userDetails The authenticated user from JWT
      * @return LeaderboardUpdateResult with success, isNewBest, and rank
@@ -138,6 +147,8 @@ public class ScoreController {
         score.setCorrectCount(correct);
         score.setTotalCount(total);
         score.setErrorCount(errors);
+        score.setTestSet(acceptedTestSet(request.getModeType(), request.getTestSet()));
+        score.setBugMisses(categoryEnum == Category.BUG_SMASHER ? BugMisses.from(request.getBugMisses()) : null);
         score.setSubmittedAt(LocalDateTime.now());
         score.setUser(user);
         Score savedScore = scoreService.saveScore(score);
@@ -155,7 +166,7 @@ public class ScoreController {
         LeaderboardUpdateResult result = isPractice
                 ? LeaderboardUpdateResult.builder().success(true).isNewBest(false).rank(null).build()
                 : leaderboardService.updateLeaderboardIfBetter(
-                        username, categoryEnum, wpm, accuracy, rawScore);
+                        username, categoryEnum.leaderboardBoard(), wpm, accuracy, rawScore);
 
         // Update all cumulative stats (WPM, accuracy, tests taken, time, XP, errors) in one write
         userStatisticsService.recordSession(
@@ -168,6 +179,18 @@ public class ScoreController {
         result.setAwardedBadges(badges);
 
         return ResponseEntity.ok(result);
+    }
+
+    /**
+     * The set label to store: kept only for Pre-Test and Post-Test sessions and
+     * only in the expected shape. Anything else is stored as null rather than
+     * rejected, because refusing the request would lose the student's one
+     * Pre-Test or Post-Test attempt over a label.
+     */
+    public static String acceptedTestSet(String modeType, String testSet) {
+        boolean isTest = "PRE_TEST".equalsIgnoreCase(modeType) || "POST_TEST".equalsIgnoreCase(modeType);
+        if (!isTest || testSet == null) return null;
+        return TEST_SET_LABEL.matcher(testSet).matches() ? testSet : null;
     }
 
     /**

@@ -8,6 +8,7 @@ import com.syntaxtype.demo.features.user.dto.requests.TempTeacherUpdate;
 import com.syntaxtype.demo.features.user.dto.responses.AccountSetupResponse;
 import com.syntaxtype.demo.core.enums.Role;
 import com.syntaxtype.demo.features.user.entity.User;
+import com.syntaxtype.demo.features.user.service.AccountDeletionService;
 import com.syntaxtype.demo.features.user.service.PasswordChangeService;
 import com.syntaxtype.demo.features.user.service.UserService;
 import lombok.RequiredArgsConstructor;
@@ -26,6 +27,7 @@ import java.util.Optional;
 public class UserController {
     private final UserService userService;
     private final PasswordChangeService passwordChangeService;
+    private final AccountDeletionService accountDeletionService;
 
     @PreAuthorize("hasAnyRole('ADMIN')")
     @GetMapping
@@ -114,8 +116,8 @@ public class UserController {
 
     @PreAuthorize("hasAnyRole('ADMIN')")
     @DeleteMapping("/{id}")
-    public ResponseEntity<Void> deleteUser(@PathVariable Long id) {
-        userService.deleteById(id);
+    public ResponseEntity<Void> deleteUser(@PathVariable Long id, @AuthenticationPrincipal CustomUserDetails caller) {
+        accountDeletionService.delete(id, caller.getUser().getUserId());
         return ResponseEntity.noContent().build();
     }
 

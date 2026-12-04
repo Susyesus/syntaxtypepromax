@@ -155,5 +155,8 @@ export const buildChallengeForMode = (mode, overrides = {}) => {
         testTimer: isPractice ? 90 : 60,
         speed:     1,
         maxLives:  isPractice ? 5 : 3,
+        // Pre-Test and Post-Test drop a fixed schedule (fallingTestSchedule.js)
+        // and run the full timer even when the lives run out.
+        fixedSchedule: !isPractice,
     };
 };

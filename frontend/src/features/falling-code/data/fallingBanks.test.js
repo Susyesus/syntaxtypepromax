@@ -47,6 +47,12 @@ describe("buildChallengeForMode", () => {
         expect(buildChallengeForMode("PRE_TEST")).toMatchObject({ testTimer: 60, maxLives: 3 });
     });
 
+    it("gives both tests the fixed schedule and leaves Practice live", () => {
+        expect(buildChallengeForMode("PRACTICE").fixedSchedule).toBe(false);
+        expect(buildChallengeForMode("PRE_TEST").fixedSchedule).toBe(true);
+        expect(buildChallengeForMode("POST_TEST").fixedSchedule).toBe(true);
+    });
+
     it("lets faculty-authored bug lines replace only that pool", () => {
         const authored = [{ buggy: "a", correct: "a;", category: "missing-terminator" }];
         const c = buildChallengeForMode("PRE_TEST", { buggyLines: authored });

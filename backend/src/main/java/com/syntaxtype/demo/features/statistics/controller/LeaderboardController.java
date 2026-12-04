@@ -62,6 +62,9 @@ public class LeaderboardController {
             @PathVariable Category category,
             @RequestParam(defaultValue = "combined") String metric) {
 
+        // Bug Smasher's bests are kept on the FALLING_WORDS board (see Category).
+        category = category.leaderboardBoard();
+
         // Score-based (non-typing) games submit no WPM, so WPM/combined ranking
         // would tie everyone at zero — rank them by their raw game score instead,
         // regardless of the requested metric.
@@ -137,7 +140,7 @@ public class LeaderboardController {
     @PreAuthorize("hasAnyRole('ADMIN','TEACHER','STUDENT','USER')")
     @GetMapping("/category/{category}")
     public ResponseEntity<List<LeaderboardDTO>> getByCategory(@PathVariable Category category) {
-        return ResponseEntity.ok(leaderboardService.findByCategory(category));
+        return ResponseEntity.ok(leaderboardService.findByCategory(category.leaderboardBoard()));
     }
 
     @PreAuthorize("hasRole('ADMIN')")

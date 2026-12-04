@@ -249,7 +249,7 @@ const PersonalStatsDashboard = () => {
 
     // Categorise scores by game mode
     const typingScores     = allScores.filter(s => s.challengeType === 'normal'       || s.challengeType === 'TYPING_TESTS');
-    const fallingScores    = allScores.filter(s => s.challengeType === 'falling'       || s.challengeType === 'FALLING_WORDS');
+    const fallingScores    = allScores.filter(s => s.challengeType === 'falling'       || s.challengeType === 'FALLING_WORDS' || s.challengeType === 'BUG_SMASHER');
     const sniperScores     = allScores.filter(s => s.challengeType === 'SYNTAX_SAVER');
     const translationScores = allScores.filter(s => s.challengeType === 'CODE_CHALLENGES');
     const galaxyScores     = allScores.filter(s => s.challengeType === 'GALAXY');

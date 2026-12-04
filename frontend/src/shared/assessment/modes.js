@@ -30,8 +30,9 @@ export const GAME = {
 // Practice rounds a student must finish, after their Pre-Test, before the
 // Post-Test unlocks. Practice is capped at this many until the Post-Test is
 // taken, so every student gets the same dose; after it, Practice is unlimited.
-// Set by the team lead from GO1 ("≥35% fewer syntax errors after 20 sessions").
-export const REQUIRED_PRACTICE_ROUNDS = 20;
+// Refactored SRS v3.0: 10 Practice sessions per game before the Post-Test.
+// Was 20 before December 2026.
+export const REQUIRED_PRACTICE_ROUNDS = 10;
 
 export const MODE_META = {
     [MODE.PRE_TEST]: {
@@ -206,14 +207,16 @@ const parseServerTime = (value) => {
     return Number.isFinite(t) ? t : 0;
 };
 
-// Maps a GAME to the challengeType its scores are submitted under, so a
+// Maps a GAME to the challengeTypes its scores are saved under, so a
 // server-side Score row can be attributed back to the game that produced it.
 // These strings are the contract with the backend — they must match the
-// literals the games pass to submitScore().
-const CHALLENGE_TYPE = {
-    [GAME.SNIPER]: "SYNTAX_SAVER",
-    [GAME.TRANSLATION]: "CODE_CHALLENGES",
-    [GAME.FALLING]: "FALLING_WORDS",
+// literals the games pass to submitScore(). Falling Code saved FALLING_WORDS
+// until December 2026 and BUG_SMASHER since: both are its attempts, or a
+// student who took the Pre-Test before the change would be offered another.
+const CHALLENGE_TYPES = {
+    [GAME.SNIPER]: ["SYNTAX_SAVER"],
+    [GAME.TRANSLATION]: ["CODE_CHALLENGES"],
+    [GAME.FALLING]: ["BUG_SMASHER", "FALLING_WORDS"],
 };
 
 // Modes reconciled against the server. Pre-Test and Post-Test for their
@@ -260,11 +263,11 @@ export const syncAttemptsFromServer = async () => {
     }
 
     for (const game of Object.values(GAME)) {
-        const challengeType = CHALLENGE_TYPE[game];
-        if (!challengeType) continue;
+        const challengeTypes = CHALLENGE_TYPES[game];
+        if (!challengeTypes) continue;
         const orderedByMode = {};
         for (const mode of SYNCED_MODES) {
-            const rows = rowsByKey.get(`${challengeType}|${mode}`) || [];
+            const rows = challengeTypes.flatMap((type) => rowsByKey.get(`${type}|${mode}`) || []);
             // Remember what the server reported so a later teacher reset can
             // use it as its baseline.
             safeWrite(SERVER_SEEN_KEY(game, mode), String(rows.length));

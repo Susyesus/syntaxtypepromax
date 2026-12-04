@@ -9,6 +9,11 @@ import RestartAltIcon from "@mui/icons-material/RestartAlt";
 import EmojiEventsIcon from "@mui/icons-material/EmojiEvents";
 import TrendingUpIcon from "@mui/icons-material/TrendingUp";
 import { practiceBank, testBank } from "../data/syntaxSniperDrills";
+import {
+    buildSniperSession, sniperTestSetId, PRACTICE_SESSION_LENGTH,
+} from "../data/sniperSession";
+import { isTestMode } from "../../../shared/assessment/testSets";
+import { sessionCounts, sessionSeconds } from "../../../shared/assessment/sessionCounts";
 import { useGameBanks } from "../../../shared/api/useGameBanks";
 import ModePickerCard from "../../../shared/assessment/ModePickerCard";
 import {
@@ -20,31 +25,12 @@ import { useScoreSubmission } from "../../../shared/hooks/useScoreSubmission";
  * Syntax Sniper — fill-in-the-blank speedrun.
  *
  * Flow: mode picker → shuffled session of drills → results screen.
- * Mode determines (a) which drill bank we pull from, (b) whether attempts are
- * limited, and (c) the remarks tier shown at the end. The deck is shuffled per
- * session so question order is non-deterministic and difficulty is mixed.
+ * Mode determines (a) which drills are played (see sniperSession.js: Practice
+ * draws 6 at random, Pre/Post-Test play the same fixed set for everyone),
+ * (b) whether attempts are limited, and (c) the remarks tier shown at the end.
  */
 
 const PER_DRILL_SECONDS = 25;
-const SESSION_LENGTH = 6; // drills per session — keeps a Pre/Post run digestible
-
-// Fisher-Yates — returns a shuffled copy.
-const shuffled = (arr) => {
-    const out = arr.slice();
-    for (let i = out.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [out[i], out[j]] = [out[j], out[i]];
-    }
-    return out;
-};
-
-// `banks` comes from useGameBanks: faculty-authored drills when the database
-// holds a full bank, the built-in bank otherwise (Objective 4.2).
-const buildSession = (mode, banks) => {
-    const bank = mode === MODE.PRACTICE ? banks.practice : banks.test;
-    const deck = shuffled(bank).slice(0, Math.min(SESSION_LENGTH, bank.length));
-    return deck;
-};
 
 function buildSegments(drill) {
     const segs = [];
@@ -98,6 +84,8 @@ export default function SyntaxSniper() {
     const [misses, setMisses] = useState(0);
     const [completedDrills, setCompletedDrills] = useState(0);
     const [shake, setShake] = useState(false);
+    // The session's keystroke counts, set when it ends, for the results screen.
+    const [finalCounts, setFinalCounts] = useState(null);
 
     const drill = session[drillIdx];
     const segments = useMemo(() => (drill ? buildSegments(drill) : []), [drill]);
@@ -106,7 +94,9 @@ export default function SyntaxSniper() {
     // bank otherwise (Objective 4.2). Returns the built-in bank synchronously on
     // first render, so a session started before the fetch resolves is still a
     // real one rather than an empty deck recorded as a score.
-    const banks = useGameBanks("SNIPER", "DRILL", practiceBank, testBank, SESSION_LENGTH);
+    const banks = useGameBanks("SNIPER", "DRILL", practiceBank, testBank, PRACTICE_SESSION_LENGTH);
+    // Label of the fixed set a Pre/Post-Test round played; null in Practice.
+    const testSetRef = useRef(null);
 
     const activeRef = useRef(active);
     const filledRef = useRef(filled);
@@ -121,35 +111,44 @@ export default function SyntaxSniper() {
     useEffect(() => { sessionRef.current = session; }, [session]);
     useEffect(() => { timeLeftRef.current = timeLeft; }, [timeLeft]);
 
-    // These four are read inside finalise which is captured in a stale closure
+    // These three are read inside finalise which is captured in a stale closure
     // (keyboard handler has [] deps). Without refs, finalise always sees the
     // initial values: mode=null (skips recordAttempt), score=0, etc.
     const modeRef = useRef(mode);
     const scoreRef = useRef(score);
     const completedDrillsRef = useRef(completedDrills);
-    const missesRef = useRef(misses);
 
     // Per-drill log for Objective 2.3. Kept in refs, not state, for the same
-    // reason as the four above: advanceDrill and finalise are reached from the
+    // reason as the three above: advanceDrill and finalise are reached from the
     // keyboard handler's stale closure, and a state value read there would be
     // the initial one — which would silently log an empty session.
     const drillLogRef = useRef([]);
     const drillStartRef = useRef(0);
     const drillMissesRef = useRef(0);
+    // Right and wrong keystrokes this session (SDD 3.1.7). Counted in the
+    // handler itself: the last right key ends the session in the same event,
+    // before a state update or a ref-syncing effect could catch up.
+    const keysRef = useRef({ right: 0, wrong: 0 });
     useEffect(() => { modeRef.current = mode; }, [mode]);
     useEffect(() => { scoreRef.current = score; }, [score]);
     useEffect(() => { completedDrillsRef.current = completedDrills; }, [completedDrills]);
-    useEffect(() => { missesRef.current = misses; }, [misses]);
+
+    const startSession = (m) => {
+        const deck = buildSniperSession(m, banks);
+        testSetRef.current = isTestMode(m) ? sniperTestSetId(deck) : null;
+        return deck;
+    };
 
     const onPickMode = (m) => {
         if (!canStartMode(GAME.SNIPER, m)) return;
         setMode(m);
-        const deck = buildSession(m, banks);
+        const deck = startSession(m);
         setSession(deck);
         setScore(0);
         setMisses(0);
         setCompletedDrills(0);
         drillLogRef.current = [];
+        keysRef.current = { right: 0, wrong: 0 };
         startDrillIn(deck, 0);
     };
 
@@ -174,12 +173,13 @@ export default function SyntaxSniper() {
         // Replays start a new round, so they are held to the same limits as
         // the mode picker — Practice included, now that it has a cap.
         if (!mode || !canStartMode(GAME.SNIPER, mode)) return;
-        const deck = buildSession(mode, banks);
+        const deck = startSession(mode);
         setSession(deck);
         setScore(0);
         setMisses(0);
         setCompletedDrills(0);
         drillLogRef.current = [];
+        keysRef.current = { right: 0, wrong: 0 };
         startDrillIn(deck, 0);
     };
 
@@ -221,6 +221,7 @@ export default function SyntaxSniper() {
 
             e.preventDefault();
             if (e.key === expected) {
+                keysRef.current.right += 1;
                 const next = [...filledRef.current];
                 next[idx] = e.key;
                 setFilled(next);
@@ -231,6 +232,7 @@ export default function SyntaxSniper() {
                     setActive(idx + 1);
                 }
             } else {
+                keysRef.current.wrong += 1;
                 setMisses((m) => m + 1);
                 drillMissesRef.current += 1;
                 setTimeLeft((t) => Math.max(0, t - 0.5));
@@ -283,7 +285,7 @@ export default function SyntaxSniper() {
         const totalScore = scoreRef.current + pendingBonus;
         const drillsCleared = completedDrillsRef.current + (pendingBonus > 0 ? 1 : 0);
         const totalBlanks = sessionRef.current.reduce((sum, d) => sum + d.answers.length, 0);
-        const hits = Math.round(totalScore - (drillsCleared * 50)) / 10;
+        const counts = sessionCounts(keysRef.current.right, keysRef.current.wrong);
         const percent = sessionRef.current.length === 0
             ? 0
             : Math.round((drillsCleared / sessionRef.current.length) * 100);
@@ -292,11 +294,11 @@ export default function SyntaxSniper() {
             recordAttempt(GAME.SNIPER, modeRef.current, {
                 score: totalScore,
                 percent,
-                misses: missesRef.current,
+                misses: counts.errorCount,
                 drillsCleared,
                 totalDrills: sessionRef.current.length,
                 totalBlanks,
-                hits,
+                hits: counts.correctCount,
             });
         }
         submitScore("SYNTAX_SAVER", {
@@ -304,19 +306,20 @@ export default function SyntaxSniper() {
             accuracy: percent,
             wpm: 0,
             modeType: modeRef.current,        // PRE_TEST / PRACTICE / POST_TEST
-            correctCount: drillsCleared,       // drills cleared correctly
-            totalCount: sessionRef.current.length, // drills presented
-            errorCount: missesRef.current,     // wrong keystrokes
+            ...counts,                         // keystrokes: right, right + wrong, wrong
+            timeSpent: sessionSeconds(drillLogRef.current.reduce((ms, d) => ms + d.timeMs, 0)),
             drills: drillLogRef.current,       // per-drill detail (Objective 2.3)
+            testSet: testSetRef.current,       // fixed Pre/Post set; null in Practice
         });
+        setFinalCounts(counts);
         setView("done");
     };
 
-    const accuracy = useMemo(() => {
-        const hits = score / 10;
-        const total = hits + misses;
-        return total === 0 ? 100 : Math.round((hits / total) * 100);
-    }, [score, misses]);
+    // Keystroke accuracy. It used to be derived from the score, which also
+    // holds the time bonuses, so it overstated the right keystrokes.
+    const accuracy = !finalCounts || finalCounts.totalCount === 0
+        ? 100
+        : Math.round((finalCounts.correctCount / finalCounts.totalCount) * 100);
 
     const stats = mode ? getHighLow(GAME.SNIPER, mode) : { highest: null, lowest: null, count: 0 };
     const remarkPercent = session.length === 0 ? 0 : Math.round((completedDrills / session.length) * 100);
@@ -369,7 +372,8 @@ export default function SyntaxSniper() {
                         game={GAME.SNIPER}
                         onPick={onPickMode}
                         title="Syntax Sniper — pick a mode"
-                        subtitle="Practice uses an open drill bank; Pre-Test and Post-Test pull from a separate, sealed bank."
+                        subtitle="Practice draws 6 drills from an open bank. Pre-Test and Post-Test give everyone the same 20 drills from a separate, sealed bank, in shuffled order."
+                        ready={!banks.loading}
                     />
                 )}
 
