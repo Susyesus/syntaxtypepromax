@@ -197,6 +197,18 @@ class AuthorizationBoundaryTest {
         void teacherCanExportPerDrillDetail() throws Exception {
             assertNotForbidden(get("/api/analytics/drills.csv").with(as(ALICE, Role.TEACHER)));
         }
+
+        @Test
+        void studentCannotExportEveryonesSessions() throws Exception {
+            // Every participant's sessions with names and sections: the same
+            // cohort-wide research dataset as the per-drill export.
+            assertForbidden(get("/api/analytics/sessions.csv").with(as(ALICE, Role.STUDENT)));
+        }
+
+        @Test
+        void teacherCanExportSessions() throws Exception {
+            assertNotForbidden(get("/api/analytics/sessions.csv").with(as(ALICE, Role.TEACHER)));
+        }
     }
 
     @Nested

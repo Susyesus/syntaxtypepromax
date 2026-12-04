@@ -50,8 +50,10 @@ const canResetAttempts = () => {
 
 // Reusable Pre-Test / Practice / Post-Test picker. `game` is a stable string
 // key (see GAME constants in modes.js). `onPick(mode)` fires once the student
-// commits to a mode that still has attempts left.
-export default function ModePickerCard({ game, onPick, title = "Choose your mode", subtitle }) {
+// commits to a mode that still has attempts left. `ready` is false while the
+// game is still loading its question banks: a test started before they arrive
+// could be built from different items than everyone else's.
+export default function ModePickerCard({ game, onPick, title = "Choose your mode", subtitle, ready = true }) {
     const showReset = canResetAttempts();
 
     // Attempt counts are read synchronously while rendering, so the server
@@ -185,7 +187,7 @@ export default function ModePickerCard({ game, onPick, title = "Choose your mode
                                     <Button
                                         fullWidth
                                         variant="contained"
-                                        disabled={blocked || !attemptsSynced}
+                                        disabled={blocked || !attemptsSynced || !ready}
                                         onClick={() => onPick(m)}
                                         sx={{
                                             mt: 1.5,
@@ -196,7 +198,9 @@ export default function ModePickerCard({ game, onPick, title = "Choose your mode
                                     >
                                         {!attemptsSynced
                                             ? "Checking attempts…"
-                                            : locked ? lock.button : blocked ? "Limit reached" : "Start"}
+                                            : locked ? lock.button
+                                                : blocked ? "Limit reached"
+                                                    : !ready ? "Loading questions…" : "Start"}
                                     </Button>
 
                                     {showReset && attempts > 0 && meta.attemptLimit !== Infinity && (

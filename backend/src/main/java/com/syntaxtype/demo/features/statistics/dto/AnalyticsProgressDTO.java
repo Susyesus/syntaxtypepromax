@@ -45,5 +45,11 @@ public class AnalyticsProgressDTO {
 
         private int preAttempts;
         private int postAttempts;
+
+        // Fixed question sets the attempts used, joined with " | " when there
+        // is more than one; empty for attempts made before sets were fixed.
+        // A Pre and Post that differ here were not the same test.
+        private String preTestSet;
+        private String postTestSet;
     }
 }

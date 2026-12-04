@@ -29,7 +29,8 @@ public class ScoreSubmissionRequest {
     private Integer score;
 
     /**
-     * Time spent in seconds (optional).
+     * Time spent in seconds (optional). The study games send at least 1 for
+     * any session that was played (SRS v3.0 T6.2 item 5).
      */
     private Integer timeSpent;
 
@@ -41,12 +42,13 @@ public class ScoreSubmissionRequest {
     private String modeType;
 
     /**
-     * Per-objective tallies (optional, default 0):
-     *   correctCount — items answered/cleared correctly this session
-     *     (Translation Terminal prompts correct, Syntax Sniper blanks filled,
-     *      Bug Smasher bugs fixed).
-     *   totalCount   — items attempted this session.
-     *   errorCount   — mistakes this session (misses / wrong fixes).
+     * Session counts (optional, default 0), in one unit per game
+     * (SDD 3.1.7 "Uniform counts"): keystrokes in Syntax Sniper, prompts in
+     * Translation Terminal, falling items (words, bugs, lines) in Falling Code.
+     *   correctCount — units right.
+     *   errorCount   — units wrong.
+     *   totalCount   — correctCount + errorCount, so errorCount never exceeds it
+     *                  (SRS v3.0 T6.2 item 6).
      * These drive error-detection, syntax-recall, and punctuation-accuracy
      * reporting independent of the raw game score.
      */
@@ -64,4 +66,17 @@ public class ScoreSubmissionRequest {
      * session.
      */
     private java.util.List<DrillAttemptRequest> drills;
+
+    /**
+     * Label of the fixed Pre-Test/Post-Test question set the session played,
+     * e.g. "sniper-1a2b3c4d". Optional; kept only for PRE_TEST and POST_TEST.
+     */
+    private String testSet;
+
+    /**
+     * Bug Smasher only: bugs missed this session by error category, keyed by
+     * the banks' tags, e.g. {"missing-terminator": 2, "other": 0}. Optional;
+     * ignored for every other category. See BugMisses.
+     */
+    private java.util.Map<String, Integer> bugMisses;
 }

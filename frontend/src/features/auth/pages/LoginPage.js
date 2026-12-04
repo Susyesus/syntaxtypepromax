@@ -3,6 +3,7 @@ import axios from 'axios';
 import { Link as RouterLink, useLocation, useNavigate } from 'react-router-dom';
 import { setAuthToken } from '../../../shared/auth/AuthUtils';
 import { getUserId, getUserRole } from '../../../shared/auth/JwtUtils';
+import { isStudentProfileComplete } from '../../../shared/auth/profileCompleteness';
 import {
     Box,
     Card,
@@ -72,11 +73,11 @@ const LoginPage = () => {
                 if (userRole === 'STUDENT' && userId) {
                     try {
                         const studentDetailsResponse = await axios.get(
-                            `/api/students/user/${userId}`,
+                            `${API_BASE}/api/students/user/${userId}`,
                             { headers: { Authorization: `Bearer ${token}` } }
                         );
                         const studentData = studentDetailsResponse.data;
-                        if (!studentData || Object.keys(studentData).length === 0) {
+                        if (!isStudentProfileComplete(studentData)) {
                             setMessage({ text: 'Please complete your student profile.', type: 'info' });
                             navigate('/student-details-form');
                         } else {
