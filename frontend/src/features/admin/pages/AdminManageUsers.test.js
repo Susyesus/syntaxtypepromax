@@ -272,3 +272,52 @@ describe('Edit', () => {
         expect(within(dialog).getByRole('button', { name: 'Save' })).toBeDisabled();
     });
 });
+
+describe('Reset password', () => {
+    test('is offered for students and teachers, not admins', async () => {
+        render(<AdminManageUsers />);
+        await screen.findByText('played');
+
+        expect(within(rowOf('admin')).getByRole('button', { name: 'Reset password' })).toBeDisabled();
+        expect(within(rowOf('new-teacher')).getByRole('button', { name: 'Reset password' })).toBeEnabled();
+        expect(within(rowOf('played')).getByRole('button', { name: 'Reset password' })).toBeEnabled();
+    });
+
+    test('shows the temporary password, then marks the account without reloading the list', async () => {
+        backend({ 'POST /api/users/3/password-reset': reply(200, { temporaryPassword: 'k7m2p9q4rs' }) });
+        render(<AdminManageUsers />);
+        await screen.findByText('played');
+        expect(within(rowOf('played')).getByText('No')).toBeInTheDocument();
+
+        const dialog = await openFor('played', 'Reset password', 'Reset password');
+        expect(dialog).toHaveTextContent('Give played a temporary password?');
+        userEvent.click(within(dialog).getByRole('button', { name: 'Reset password' }));
+
+        expect(await within(dialog).findByLabelText('Temporary password')).toHaveValue('k7m2p9q4rs');
+        userEvent.click(within(dialog).getByRole('button', { name: 'Done' }));
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(within(rowOf('played')).getByText('Yes')).toBeInTheDocument();
+        expect(posts()).toHaveLength(1);
+        expect(axios.get).toHaveBeenCalledTimes(1);
+    });
+
+    test("names the person on the Students tab, and a refusal leaves the row as it was", async () => {
+        const refusal = 'Account not found.';
+        const studentRows = [{ studentId: 3, user: users[2], ...studentProfile }];
+        axios.get.mockImplementation(async (url) => ({ data: url.endsWith('/api/students') ? studentRows : users }));
+        backend({ 'POST /api/users/3/password-reset': reply(404, { status: 404, message: refusal }) });
+        render(<AdminManageUsers />);
+        userEvent.click(await screen.findByRole('button', { name: 'Students' }));
+        await screen.findByText('BSIT-2A');
+
+        const dialog = await openFor('Ana', 'Reset password', 'Reset password');
+        expect(dialog).toHaveTextContent('Give Ana Reyes (played) a temporary password?');
+        userEvent.click(within(dialog).getByRole('button', { name: 'Reset password' }));
+
+        expect(await within(dialog).findByText(refusal)).toBeInTheDocument();
+        userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        userEvent.click(within(rowOf('Ana')).getByRole('button', { name: 'expand row' }));
+        expect(await screen.findByText((_, line) => line?.textContent === 'Temp Password: No')).toBeInTheDocument();
+    });
+});
