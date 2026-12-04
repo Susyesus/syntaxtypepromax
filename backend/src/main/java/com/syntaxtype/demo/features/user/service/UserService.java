@@ -175,29 +175,6 @@ public class UserService {
         return null;
     }
 
-    @org.springframework.transaction.annotation.Transactional
-    public void deleteById(Long id) {
-        // Fetch the user to check their role and ensure they exist
-        User user = userRepository.findById(id)
-                .orElseThrow(() -> new NoSuchElementException("User not found with ID: " + id));
-
-        // Based on the user's role, delete the associated profile first
-        // This assumes Student and Teacher entities use the User's ID as their own ID via @MapsId
-        if (user.getUserRole() == Role.STUDENT) {
-            if (studentRepository.existsById(id)) {
-                studentRepository.deleteById(id);
-            }
-        } else if (user.getUserRole() == Role.TEACHER) {
-            if (teacherRepository.existsById(id)) {
-                teacherRepository.deleteById(id);
-            }
-        }
-        // Other roles like ADMIN or generic USER might not have these specific profiles,
-        // so no specific profile deletion is needed for them here.
-
-        userRepository.deleteById(id); // Finally, delete the user
-    }
-
     public boolean existsByUsername(String username) {
         return userRepository.existsByUsername(username);
     }
