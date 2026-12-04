@@ -13,6 +13,7 @@ import React from 'react';
 import { Navigate, Routes, Route } from 'react-router-dom';
 
 import { getAuthToken } from '../shared/auth/AuthUtils';
+import { NEW_PASSWORD_PATH } from '../shared/auth/newPasswordGate';
 
 import LandingPage from '../features/landing/pages/LandingPage';
 import LoginPage from '../features/auth/pages/LoginPage';
@@ -105,6 +106,8 @@ export const routes = [
   { path: '/my-stats',               element: <PersonalStatsDashboard />, kind: 'protected', roles: ALL },
   { path: '/profile',                element: <ProfilePage />,            kind: 'protected', roles: ALL },
   { path: '/account/password',       element: <ChangePasswordPage />,     kind: 'protected', roles: ALL },
+  // Only for an account whose password was reset; ProtectedRoute sends anyone else away.
+  { path: NEW_PASSWORD_PATH,        element: <ChangePasswordPage forced />, kind: 'protected', roles: ALL },
 
   // Protected — STUDENT-only setup
   { path: '/student-details-form',   element: <StudentDetailsForm />,     kind: 'protected', roles: ['STUDENT'] },

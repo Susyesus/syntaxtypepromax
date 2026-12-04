@@ -6,6 +6,7 @@ import { API_BASE } from '../../shared/api/client';
 import { getAuthToken } from '../../shared/auth/AuthUtils';
 import { getUserRole, getUserId, getIsTempPassword } from '../../shared/auth/JwtUtils';
 import { isStudentProfileComplete, isTeacherProfileComplete } from '../../shared/auth/profileCompleteness';
+import { newPasswordGate } from '../../shared/auth/newPasswordGate';
 
 const ProtectedRoute = ({ children, allowedRoles }) => {
     const [isLoading, setIsLoading] = useState(true);
@@ -61,7 +62,9 @@ const ProtectedRoute = ({ children, allowedRoles }) => {
                         studentProfileComplete = true;
                     }
                 }
-            } else if (authorized && currentUserRole === 'TEACHER' && currentUserId && !isTemporaryPassword) {
+            } else if (authorized && currentUserRole === 'TEACHER' && currentUserId) {
+                // Also checked with a temporary password: a finished profile is how
+                // a reset teacher is told apart from a brand-new one.
                 try {
                     const teacherDetailsResponse = await axios.get(`${API_BASE}/api/teachers/user/${currentUserId}`, {
                         headers: {
@@ -74,7 +77,9 @@ const ProtectedRoute = ({ children, allowedRoles }) => {
                         teacherProfileComplete = false;
                     } else {
                         console.error('Error checking teacher profile:', error);
-                        teacherProfileComplete = true;
+                        // With a temporary password, fall back to the setup page,
+                        // where a new and a reset teacher can both set a password.
+                        teacherProfileComplete = !isTemporaryPassword;
                     }
                 }
             }
@@ -103,6 +108,16 @@ const ProtectedRoute = ({ children, allowedRoles }) => {
 
     if (!authStatus.isAuthorized) {
         return <Navigate to="/unauthorized" replace />;
+    }
+
+    // NEW PASSWORD AFTER A RESET — before the other checks, which would otherwise
+    // send a reset teacher to account setup or a student to the details form.
+    const newPassword = newPasswordGate(authStatus, location.pathname);
+    if (newPassword.redirectTo) {
+        return <Navigate to={newPassword.redirectTo} replace />;
+    }
+    if (newPassword.showPage) {
+        return children;
     }
 
     // TEACHER ACCOUNT SETUP CHECK

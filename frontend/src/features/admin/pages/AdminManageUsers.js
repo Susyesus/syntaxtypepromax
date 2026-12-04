@@ -35,32 +35,59 @@ import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
 import { visuallyHidden } from '@mui/utils';
 import { accountLabel, deleteFailureMessage } from '../data/accountDeletion';
 import { canEditProfile } from '../data/accountProfile';
+import { adminCanReset } from '../../account/data/passwordReset';
 import AccountDetailsDialog from '../components/AccountDetailsDialog';
 import EditProfileDialog from '../components/EditProfileDialog';
+import ResetPasswordDialog from '../../account/components/ResetPasswordDialog';
 
-// Only a disabled Edit needs a tooltip, to say why. A disabled button gets no
-// mouse events, so the tooltip hangs on a wrapper.
-const EditProfileButton = ({ user, onEdit }) => {
-    const editable = canEditProfile(user.userRole);
+// Only a disabled row action needs a tooltip, to say why. A disabled button
+// gets no mouse events, so the tooltip hangs on a wrapper.
+const RowButton = ({ disabledReason, children, ...buttonProps }) => {
     const button = (
         <Button
             variant="outlined"
-            color="primary"
             size="small"
-            disabled={!editable}
-            onClick={() => onEdit(user)}
+            disabled={Boolean(disabledReason)}
             sx={{ textTransform: 'none', borderRadius: '0.375rem', mr: 1, mb: { xs: 1, sm: 0 } }}
+            {...buttonProps}
         >
-            Edit
+            {children}
         </Button>
     );
-    if (editable) return button;
+    if (!disabledReason) return button;
     return (
-        <Tooltip title="Only student and teacher accounts have a profile to edit.">
+        <Tooltip title={disabledReason}>
             <span>{button}</span>
         </Tooltip>
     );
 };
+
+const EditProfileButton = ({ user, onEdit }) => (
+    <RowButton
+        color="primary"
+        onClick={() => onEdit(user)}
+        disabledReason={canEditProfile(user.userRole) ? null : 'Only student and teacher accounts have a profile to edit.'}
+    >
+        Edit
+    </RowButton>
+);
+
+const ResetPasswordButton = ({ user, onReset }) => (
+    <RowButton
+        color="warning"
+        onClick={() => onReset(user)}
+        disabledReason={adminCanReset(user) ? null : "An admin's password can't be reset here."}
+    >
+        Reset password
+    </RowButton>
+);
+
+// What the reset dialog shows. Only the Students and Teachers tabs have names.
+const resetTargetOf = (user) => ({
+    userId: user.userId,
+    username: user.username,
+    name: [user.firstName, user.lastName].filter(Boolean).join(' ').trim(),
+});
 
 const AdminManageUsers = () => {
     const [activeTab, setActiveTab] = useState('USERS'); // 'STUDENT', 'TEACHER', or 'USERS'
@@ -73,6 +100,7 @@ const AdminManageUsers = () => {
     const [deleteError, setDeleteError] = useState(null);
     const [viewing, setViewing] = useState(null);
     const [editing, setEditing] = useState(null);
+    const [resetting, setResetting] = useState(null);
     const [notice, setNotice] = useState(null);
     const [createTeacherOpen, setCreateTeacherOpen] = useState(false);
     const [newTeacherUsername, setNewTeacherUsername] = useState('');
@@ -346,6 +374,12 @@ const AdminManageUsers = () => {
         fetchUsersByRole();
     };
 
+    // The reset leaves the account on a temporary password; updated in place
+    // rather than reloaded, so the table doesn't flash behind the dialog.
+    const handlePasswordReset = ({ userId }) => {
+        setUsers((list) => list.map((u) => (u.userId === userId ? { ...u, isTempPassword: true } : u)));
+    };
+
     // --- Create Teacher Functions ---
     const handleOpenCreateTeacher = () => {
         setCreateTeacherOpen(true);
@@ -591,6 +625,7 @@ const AdminManageUsers = () => {
                                                     View
                                                 </Button>
                                                 <EditProfileButton user={user} onEdit={setEditing} />
+                                                <ResetPasswordButton user={user} onReset={(u) => setResetting(resetTargetOf(u))} />
                                                 <Button
                                                     variant="outlined"
                                                     color="error"
@@ -661,6 +696,7 @@ const AdminManageUsers = () => {
 
             <AccountDetailsDialog account={viewing} onClose={() => setViewing(null)} />
             <EditProfileDialog account={editing} onClose={() => setEditing(null)} onSaved={handleProfileSaved} />
+            <ResetPasswordDialog account={resetting} onClose={() => setResetting(null)} onReset={handlePasswordReset} />
 
             {/* Delete Confirmation Dialog */}
             <Dialog
