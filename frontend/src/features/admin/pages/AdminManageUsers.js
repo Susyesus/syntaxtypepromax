@@ -27,12 +27,40 @@ import {
     Paper,
     TableSortLabel,
     IconButton,
-    Collapse // Import Collapse
+    Collapse, // Import Collapse
+    Tooltip
 } from '@mui/material';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
 import { visuallyHidden } from '@mui/utils';
 import { accountLabel, deleteFailureMessage } from '../data/accountDeletion';
+import { canEditProfile } from '../data/accountProfile';
+import AccountDetailsDialog from '../components/AccountDetailsDialog';
+import EditProfileDialog from '../components/EditProfileDialog';
+
+// Only a disabled Edit needs a tooltip, to say why. A disabled button gets no
+// mouse events, so the tooltip hangs on a wrapper.
+const EditProfileButton = ({ user, onEdit }) => {
+    const editable = canEditProfile(user.userRole);
+    const button = (
+        <Button
+            variant="outlined"
+            color="primary"
+            size="small"
+            disabled={!editable}
+            onClick={() => onEdit(user)}
+            sx={{ textTransform: 'none', borderRadius: '0.375rem', mr: 1, mb: { xs: 1, sm: 0 } }}
+        >
+            Edit
+        </Button>
+    );
+    if (editable) return button;
+    return (
+        <Tooltip title="Only student and teacher accounts have a profile to edit.">
+            <span>{button}</span>
+        </Tooltip>
+    );
+};
 
 const AdminManageUsers = () => {
     const [activeTab, setActiveTab] = useState('USERS'); // 'STUDENT', 'TEACHER', or 'USERS'
@@ -43,6 +71,9 @@ const AdminManageUsers = () => {
     const [userToDelete, setUserToDelete] = useState(null);
     const [deleting, setDeleting] = useState(false);
     const [deleteError, setDeleteError] = useState(null);
+    const [viewing, setViewing] = useState(null);
+    const [editing, setEditing] = useState(null);
+    const [notice, setNotice] = useState(null);
     const [createTeacherOpen, setCreateTeacherOpen] = useState(false);
     const [newTeacherUsername, setNewTeacherUsername] = useState('');
     const [newTeacherEmail, setNewTeacherEmail] = useState('');
@@ -147,6 +178,7 @@ const AdminManageUsers = () => {
         // Reset orderBy when tab changes to a default for that tab
         setOrderBy(activeTab === 'USERS' ? 'userId' : 'id');
         setOrder('asc');
+        setNotice(null);
     }, [activeTab]);
 
     useEffect(() => {
@@ -308,16 +340,10 @@ const AdminManageUsers = () => {
         }
     };
 
-    const handleViewClick = (user) => {
-        alert(`Viewing details for ${user.type} ID: ${user.id}\nUser ID: ${user.userId}\nFirst Name: ${user.firstName}\nLast Name: ${user.lastName}\nMore details in console.`);
-        console.log("View User Details:", user);
-        // Implement navigation or modal for viewing here
-    };
-
-    const handleEditClick = (user) => {
-        alert(`Editing details for ${user.type} ID: ${user.id}\nUser ID: ${user.userId}\nFirst Name: ${user.firstName}\nLast Name: ${user.lastName}\nMore details in console.`);
-        console.log("Edit User Details:", user);
-        // Implement navigation or modal for editing here
+    const handleProfileSaved = (account) => {
+        setEditing(null);
+        setNotice(`Saved the profile for ${account.username}.`);
+        fetchUsersByRole();
     };
 
     // --- Create Teacher Functions ---
@@ -463,6 +489,7 @@ const AdminManageUsers = () => {
 
                 {loading && <CircularProgress sx={{ my: 4 }} />}
                 {error && <Alert severity="error" sx={{ width: '100%', mb: 2 }}>{error}</Alert>}
+                {notice && <Alert severity="success" onClose={() => setNotice(null)} sx={{ width: '100%', mb: 2 }}>{notice}</Alert>}
 
                 {!loading && !error && users.length > 0 && (
                     <Box sx={{ overflowX: 'auto', width: '100%' }}>
@@ -558,20 +585,12 @@ const AdminManageUsers = () => {
                                                     variant="outlined"
                                                     color="info"
                                                     size="small"
-                                                    onClick={() => handleViewClick(user)}
+                                                    onClick={() => setViewing(user)}
                                                     sx={{ textTransform: 'none', borderRadius: '0.375rem', mr: 1, mb: { xs: 1, sm: 0 } }}
                                                 >
                                                     View
                                                 </Button>
-                                                <Button
-                                                    variant="outlined"
-                                                    color="primary"
-                                                    size="small"
-                                                    onClick={() => handleEditClick(user)}
-                                                    sx={{ textTransform: 'none', borderRadius: '0.375rem', mr: 1, mb: { xs: 1, sm: 0 } }}
-                                                >
-                                                    Edit
-                                                </Button>
+                                                <EditProfileButton user={user} onEdit={setEditing} />
                                                 <Button
                                                     variant="outlined"
                                                     color="error"
@@ -639,6 +658,9 @@ const AdminManageUsers = () => {
                     <Typography sx={{ my: 4, color: '#4b5563' }}>No {activeTab.toLowerCase().replace(/s$/, '')} data found.</Typography>
                 )}
             </Box>
+
+            <AccountDetailsDialog account={viewing} onClose={() => setViewing(null)} />
+            <EditProfileDialog account={editing} onClose={() => setEditing(null)} onSaved={handleProfileSaved} />
 
             {/* Delete Confirmation Dialog */}
             <Dialog

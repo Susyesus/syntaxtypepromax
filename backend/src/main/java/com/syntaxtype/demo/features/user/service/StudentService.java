@@ -1,5 +1,6 @@
 package com.syntaxtype.demo.features.user.service;
 
+import com.syntaxtype.demo.core.enums.Role;
 import com.syntaxtype.demo.features.user.dto.StudentDTO;
 import com.syntaxtype.demo.features.user.dto.UserDTO;
 import com.syntaxtype.demo.features.user.entity.Student;
@@ -88,6 +89,7 @@ public class StudentService {
      */
     @Transactional
     public StudentDTO save(StudentDTO studentDTO, User user) {
+        ProfileFields.requireRole(user, Role.STUDENT);
         String firstName = ProfileFields.required(studentDTO.getFirstName(), "First name");
         String lastName = ProfileFields.required(studentDTO.getLastName(), "Last name");
         String universityEmail = ProfileFields.required(studentDTO.getUniversityEmail(), "University email");
