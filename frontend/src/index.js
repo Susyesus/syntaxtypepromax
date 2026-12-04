@@ -4,6 +4,11 @@ import './index.css';
 import App from './App';
 import reportWebVitals from './reportWebVitals';
 import { ThemeProvider } from './shared/theme/ThemeContext';
+import { startScoreOutbox } from './shared/api/scoreOutbox';
+
+// Send scores this device kept while the server couldn't be reached: now, when
+// the browser comes back online, and when someone signs in.
+startScoreOutbox();
 
 const root = ReactDOM.createRoot(document.getElementById('root'));
 root.render(

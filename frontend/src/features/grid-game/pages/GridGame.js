@@ -1288,7 +1288,7 @@ function S20Grand({onComplete}) {
 }
 
 // ─── COMPLETION ───────────────────────────────────────────────────────────────
-function Completion({totalStars, onRestart, submitScore, isSubmitting, submitSuccess, submitMessage, snackbarOpen, setSnackbarOpen}) {
+function Completion({totalStars, onRestart, submitScore, isSubmitting, submitSuccess, submitQueued, submitSeverity, submitMessage, snackbarOpen, setSnackbarOpen}) {
   const muiTheme = useTheme();
   const isDark = muiTheme.palette.mode === "dark";
   const items=[
@@ -1338,6 +1338,11 @@ for (int a=0;a<R;a++)
           <div className="submit-success-msg" style={{color: "#22c55e", fontWeight: 600, marginTop: 16}}>
             ✓ Score submitted to leaderboard!
           </div>
+        ) : submitQueued ? (
+          // Kept on this device and sent later; another Submit would queue it twice.
+          <div className="submit-success-msg" style={{color: "#f59e0b", fontWeight: 600, marginTop: 16}}>
+            Score saved on this device. It will be sent when the server is reachable.
+          </div>
         ) : (
           <>
             <div className="completion-score-details">
@@ -1357,7 +1362,7 @@ for (int a=0;a<R;a++)
         <button className="btn btn-ghost" onClick={onRestart} style={{marginTop: 12}}>↩ Start over</button>
       </div>
       <Snackbar open={snackbarOpen} autoHideDuration={4000} onClose={() => setSnackbarOpen(false)}>
-        <Alert severity={submitSuccess ? "success" : "error"} onClose={() => setSnackbarOpen(false)}>
+        <Alert severity={submitSeverity} onClose={() => setSnackbarOpen(false)}>
           {submitMessage || (submitSuccess ? "Score submitted!" : "Failed to submit score")}
         </Alert>
       </Snackbar>
@@ -1405,14 +1410,16 @@ export default function GridGame() {
   }, []);
   
   // Score submission state
-  const { submitScore, isSubmitting, submitMessage, submitSuccess, snackbarOpen, setSnackbarOpen } = useScoreSubmission();
-  
-  if(done) return <Completion 
+  const { submitScore, isSubmitting, submitMessage, submitSuccess, submitQueued, submitSeverity, snackbarOpen, setSnackbarOpen } = useScoreSubmission();
+
+  if(done) return <Completion
     totalStars={totalStarsRef.current}
     onRestart={handleRestart}
     submitScore={submitScore}
     isSubmitting={isSubmitting}
     submitSuccess={submitSuccess}
+    submitQueued={submitQueued}
+    submitSeverity={submitSeverity}
     submitMessage={submitMessage}
     snackbarOpen={snackbarOpen}
     setSnackbarOpen={setSnackbarOpen}

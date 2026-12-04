@@ -247,8 +247,9 @@ public class AnalyticsController {
      * Rows are grouped by student, then game, oldest first. Session No counts a
      * student's sessions of one mode in one game in the order they were saved:
      * Practice 1, 2, 3 and so on, and 2 for a test retaken after a teacher
-     * reset. Nothing stores it yet, so it is worked out from the rows, the way
-     * the games count attempts.
+     * reset. Sessions saved since December 2026 store the number they got when
+     * they were saved (StudySessionRules); older ones get it worked out from
+     * the rows, the same way, so both kinds count in one sequence.
      */
     @GetMapping("/sessions.csv")
     @PreAuthorize("hasAnyRole('ADMIN','TEACHER')")
@@ -277,7 +278,7 @@ public class AnalyticsController {
         for (Score s : sessions) {
             User u = s.getUser();
             Student st = studentsById.get(u.getUserId());
-            Integer no = sessionNo.get(s.getId());
+            Integer no = s.getSessionNo() != null ? s.getSessionNo() : sessionNo.get(s.getId());
 
             csv.append(csv(GAME_LABELS.get(gameOf(s.getChallengeType())))).append(',');
             csv.append(csv(s.getChallengeType())).append(',');

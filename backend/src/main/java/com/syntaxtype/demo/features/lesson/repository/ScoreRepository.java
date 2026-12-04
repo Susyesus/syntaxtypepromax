@@ -17,6 +17,16 @@ public interface ScoreRepository extends JpaRepository<Score, Long> {
 
     boolean existsByUser_UserId(Long userId);
 
+    boolean existsByUserAndSubmissionId(User user, String submissionId);
+
+    /**
+     * One student's Pre-Test, Practice and Post-Test sessions saved under the
+     * given challenge types, in the order they were saved.
+     */
+    @Query("select s from Score s where s.user = :user and s.challengeType in :types "
+            + "and s.modeType in ('PRE_TEST','PRACTICE','POST_TEST') order by s.id asc")
+    List<Score> findStudySessions(@Param("user") User user, @Param("types") Collection<String> types);
+
     /**
      * All assessment scores (PRE_TEST / POST_TEST) with the user eagerly
      * fetched, oldest first — used to compute per-student pre→post improvement.

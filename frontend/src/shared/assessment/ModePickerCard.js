@@ -11,6 +11,7 @@ import {
 } from "./modes";
 import { getAuthToken } from "../auth/AuthUtils";
 import { getUserRole } from "../auth/JwtUtils";
+import { scoreOutbox } from "../api/scoreOutbox";
 
 // What a locked card tells the student: the chip says what to do, the button
 // says what is missing.
@@ -65,6 +66,9 @@ export default function ModePickerCard({ game, onPick, title = "Choose your mode
     const [attemptsSynced, setAttemptsSynced] = useState(false);
     useEffect(() => {
         let cancelled = false;
+        // Send any score this device is still holding. Not awaited: the local
+        // counts already include those attempts, and the sync only raises counts.
+        scoreOutbox.flush().catch(() => {});
         syncAttemptsFromServer().finally(() => {
             if (!cancelled) setAttemptsSynced(true);
         });

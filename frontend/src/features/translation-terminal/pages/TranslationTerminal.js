@@ -96,7 +96,7 @@ export default function TranslationTerminal() {
     };
 
     const navigate = useNavigate();
-    const { submitScore, submitSuccess, submitMessage, snackbarOpen, setSnackbarOpen } = useScoreSubmission();
+    const { submitScore, submitSeverity, submitMessage, snackbarOpen, setSnackbarOpen } = useScoreSubmission();
 
     const inputRef = useRef(null);
     const viewRef = useRef(view);
@@ -934,7 +934,7 @@ export default function TranslationTerminal() {
             onClose={() => setSnackbarOpen(false)}
             anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
         >
-            <Alert onClose={() => setSnackbarOpen(false)} severity={submitSuccess ? "success" : "error"} sx={{ width: "100%" }}>
+            <Alert onClose={() => setSnackbarOpen(false)} severity={submitSeverity} sx={{ width: "100%" }}>
                 {submitMessage}
             </Alert>
         </Snackbar>
