@@ -15,6 +15,8 @@ public interface ScoreRepository extends JpaRepository<Score, Long> {
     List<Score> findByChallengeTypeOrderBySubmittedAtDesc(String challengeType);
     List<Score> findByUserOrderBySubmittedAtDesc(User user);
 
+    boolean existsByUser_UserId(Long userId);
+
     /**
      * All assessment scores (PRE_TEST / POST_TEST) with the user eagerly
      * fetched, oldest first — used to compute per-student pre→post improvement.
