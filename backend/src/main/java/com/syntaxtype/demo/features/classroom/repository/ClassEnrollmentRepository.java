@@ -19,4 +19,8 @@ public interface ClassEnrollmentRepository extends JpaRepository<ClassEnrollment
     boolean existsByClassroomAndStudent(Classroom classroom, Student student);
     long countByClassroom(Classroom classroom);
     Optional<ClassEnrollment> findByClassroom_ClassroomIdAndStudent_StudentId(Long classroomId, Long studentId);
+
+    // Whether the student is in any class the teacher created. Student and teacher
+    // ids are their user ids (@MapsId), so both arguments are user ids.
+    boolean existsByStudent_StudentIdAndClassroom_CreatedBy_TeacherId(Long studentId, Long teacherId);
 }
