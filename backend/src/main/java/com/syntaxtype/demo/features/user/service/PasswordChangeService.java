@@ -41,7 +41,8 @@ public class PasswordChangeService {
      * Wrong current passwords count against the same per-account counter as login,
      * keyed by email, so a stolen token gets no extra guesses here. Bumping the
      * password version ends every other session; the returned token carries the new
-     * version, so the caller stays signed in.
+     * version, so the caller stays signed in. A password the user chose is no longer
+     * temporary, so this is also how a reset account finishes its reset.
      */
     @Transactional
     public String changeOwnPassword(Long userId, ChangePasswordRequest request) {
@@ -69,6 +70,7 @@ public class PasswordChangeService {
         }
 
         user.setPassword(passwordEncoder.encode(newPassword));
+        user.setTempPassword(false);
         user.setPasswordVersion(user.getPasswordVersion() + 1);
         return jwtUtil.generateToken(userRepository.save(user));
     }

@@ -1,18 +1,22 @@
 // Change password — one page for every role, reached from the Account card on
 // the profile and from the sidebar. The rules live in ../data/passwordChange so
 // they can be unit-tested; Jest 27 cannot load a page that imports react-router.
+//
+// `forced` is the same form for someone whose password was reset: the route
+// guard keeps them here until they choose one, so it has no way out but saving.
 
 import React, { useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { Box, Card, CardContent, Typography, Button, Alert, Stack, useTheme } from "@mui/material";
 import LockReset from "@mui/icons-material/LockReset";
 import { PageBackdrop } from "../../profile/components/profileShared";
 import { PasswordField, PasswordRules } from "../components/PasswordFields";
 import { checkNewPassword, changeOwnPassword } from "../data/passwordChange";
 
-export default function ChangePasswordPage() {
+export default function ChangePasswordPage({ forced = false }) {
     const theme = useTheme();
     const isDark = theme.palette.mode === "dark";
+    const navigate = useNavigate();
 
     const [current, setCurrent] = useState("");
     const [next, setNext] = useState("");
@@ -32,6 +36,11 @@ export default function ChangePasswordPage() {
         const result = await changeOwnPassword(current, next);
         setSubmitting(false);
         if (result.ok) {
+            // The new token no longer has a temporary password, so the guard lets them in.
+            if (forced) {
+                navigate("/dashboard", { replace: true });
+                return;
+            }
             setDone(true);
             setCurrent("");
             setNext("");
@@ -64,7 +73,7 @@ export default function ChangePasswordPage() {
                             Account
                         </Typography>
                         <Typography variant="h4" component="h1" sx={{ color: "text.primary", mb: 1 }}>
-                            Change password
+                            {forced ? "Choose a new password" : "Change password"}
                         </Typography>
 
                         {done ? (
@@ -79,14 +88,16 @@ export default function ChangePasswordPage() {
                         ) : (
                             <Box component="form" onSubmit={handleSubmit} noValidate>
                                 <Typography variant="body2" sx={{ color: "text.secondary", mb: 3 }}>
-                                    Changing your password signs you out on your other devices.
+                                    {forced
+                                        ? "Your password was reset, so you signed in with a temporary one. Choose a new password that only you know to continue."
+                                        : "Changing your password signs you out on your other devices."}
                                 </Typography>
 
                                 {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
 
                                 <Stack spacing={2}>
                                     <PasswordField
-                                        label="Current password"
+                                        label={forced ? "Temporary password" : "Current password"}
                                         value={current}
                                         onChange={setCurrent}
                                         autoComplete="current-password"
@@ -107,12 +118,17 @@ export default function ChangePasswordPage() {
                                     />
                                 </Stack>
 
-                                <PasswordRules checks={checks} />
+                                <PasswordRules
+                                    checks={checks}
+                                    current={forced ? "the temporary password" : undefined}
+                                />
 
                                 <Stack direction="row" spacing={1.5} justifyContent="flex-end" sx={{ mt: 4 }}>
-                                    <Button component={Link} to="/profile" sx={{ textTransform: "none" }}>
-                                        Cancel
-                                    </Button>
+                                    {!forced && (
+                                        <Button component={Link} to="/profile" sx={{ textTransform: "none" }}>
+                                            Cancel
+                                        </Button>
+                                    )}
                                     <Button
                                         type="submit"
                                         variant="contained"
@@ -120,7 +136,9 @@ export default function ChangePasswordPage() {
                                         disabled={!checks.valid || submitting}
                                         sx={{ textTransform: "none" }}
                                     >
-                                        {submitting ? "Changing…" : "Change password"}
+                                        {forced
+                                            ? (submitting ? "Saving…" : "Save new password")
+                                            : (submitting ? "Changing…" : "Change password")}
                                     </Button>
                                 </Stack>
                             </Box>

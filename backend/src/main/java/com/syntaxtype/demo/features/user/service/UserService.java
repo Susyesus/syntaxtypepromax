@@ -165,16 +165,6 @@ public class UserService {
         return null;
     }
 
-    public UserDTO updatePassword(Long userId, String newPassword) {
-        Optional<User> userOpt = userRepository.findByUserId(userId);
-        if (userOpt.isPresent()) {
-            User user = userOpt.get();
-            user.setPassword(passwordEncoder.encode(newPassword));
-            return convertToDTO(userRepository.save(user));
-        }
-        return null;
-    }
-
     public boolean existsByUsername(String username) {
         return userRepository.existsByUsername(username);
     }
