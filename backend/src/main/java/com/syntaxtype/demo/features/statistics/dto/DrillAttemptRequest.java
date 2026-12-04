@@ -37,4 +37,16 @@ public class DrillAttemptRequest {
 
     /** Wrong keystrokes or wrong answers on this drill. */
     private Integer misses;
+
+    /** Syntax Sniper: blanks in the drill. */
+    private Integer blanks;
+
+    /** Syntax Sniper: blanks filled before the drill ended. */
+    private Integer hits;
+
+    /**
+     * Syntax Sniper: wrong keys by the token the blank expected, keyed like
+     * errorCategory, e.g. {"missing-semicolon": 2}. See TokenMisses.
+     */
+    private java.util.Map<String, Integer> tokenMisses;
 }

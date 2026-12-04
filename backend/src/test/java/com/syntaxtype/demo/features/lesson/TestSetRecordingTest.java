@@ -175,7 +175,7 @@ class TestSetRecordingTest {
 
         String[] lines = csv.split("\n");
         List<String> header = Arrays.asList(lines[0].split(","));
-        assertThat(header).last().isEqualTo("Test Set");
+        assertThat(header).contains("Test Set");
         assertThat(lines).hasSize(2);
         String[] cells = lines[1].split(",", -1);
         assertThat(cells[header.indexOf("Test Set")]).isEqualTo("sniper-1a2b3c4d");

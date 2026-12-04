@@ -64,6 +64,20 @@ public class DrillAttempt {
     /** Wrong keystrokes or wrong answers on this drill. */
     private int misses;
 
+    // Syntax Sniper only (SDD 3.1.3). Null on rows saved before December 2026
+    // and on other games' drills; SniperMetrics derives KPM, time per blank and
+    // keystroke accuracy from these and timeMs and misses.
+
+    /** Blanks in the drill. */
+    private Integer blanks;
+
+    /** Blanks filled, each by one right key: all of them on a cleared drill. */
+    private Integer hits;
+
+    /** Wrong keys by the token the blank expected. */
+    @Embedded
+    private TokenMisses tokenMisses;
+
     public DrillAttempt() {
     }
 
@@ -145,6 +159,30 @@ public class DrillAttempt {
 
     public void setMisses(int misses) {
         this.misses = misses;
+    }
+
+    public Integer getBlanks() {
+        return blanks;
+    }
+
+    public void setBlanks(Integer blanks) {
+        this.blanks = blanks;
+    }
+
+    public Integer getHits() {
+        return hits;
+    }
+
+    public void setHits(Integer hits) {
+        this.hits = hits;
+    }
+
+    public TokenMisses getTokenMisses() {
+        return tokenMisses;
+    }
+
+    public void setTokenMisses(TokenMisses tokenMisses) {
+        this.tokenMisses = tokenMisses;
     }
 
     @Override

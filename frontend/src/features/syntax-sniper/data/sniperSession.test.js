@@ -3,6 +3,7 @@
 
 import { practiceBank, testBank } from "./syntaxSniperDrills";
 import { buildSniperSession, sniperTestSetId, PRACTICE_SESSION_LENGTH } from "./sniperSession";
+import { tierDrills } from "./sniperTiers";
 import { seededRandom } from "../../../shared/assessment/testSets";
 import { TOPICS } from "../../../shared/assessment/topics";
 
@@ -20,15 +21,15 @@ describe("Pre-Test and Post-Test", () => {
     });
 
     test("Pre and Post hold the same drills, so they share one set label", () => {
-        const pre = buildSniperSession("PRE_TEST", banks, seededRandom("student-1"));
-        const post = buildSniperSession("POST_TEST", banks, seededRandom("student-2"));
+        const pre = buildSniperSession("PRE_TEST", banks, { random: seededRandom("student-1") });
+        const post = buildSniperSession("POST_TEST", banks, { random: seededRandom("student-2") });
         expect(new Set(ids(post))).toEqual(new Set(ids(pre)));
         expect(sniperTestSetId(post)).toBe(sniperTestSetId(pre));
     });
 
     test("the order is shuffled per attempt", () => {
-        const a = buildSniperSession("PRE_TEST", banks, seededRandom("a"));
-        const b = buildSniperSession("PRE_TEST", banks, seededRandom("b"));
+        const a = buildSniperSession("PRE_TEST", banks, { random: seededRandom("a") });
+        const b = buildSniperSession("PRE_TEST", banks, { random: seededRandom("b") });
         expect(ids(a)).not.toEqual(ids(b));
     });
 
@@ -54,5 +55,23 @@ describe("Practice", () => {
         expect(deck).toHaveLength(PRACTICE_SESSION_LENGTH);
         const practiceIds = new Set(ids(practiceBank));
         deck.forEach((d) => expect(practiceIds.has(d.id)).toBe(true));
+    });
+
+    test("plays Tier 1 when no tier is given", () => {
+        const deck = buildSniperSession("PRACTICE", banks, { random: seededRandom("t") });
+        const tier1 = new Set(ids(tierDrills(practiceBank, 1)));
+        expect(deck.filter((d) => tier1.has(d.id))).toHaveLength(5);
+    });
+
+    test("plays the tier it is given", () => {
+        const deck = buildSniperSession("PRACTICE", banks, { tier: 3, random: seededRandom("t") });
+        const tier3 = new Set(ids(tierDrills(practiceBank, 3)));
+        expect(deck.filter((d) => tier3.has(d.id))).toHaveLength(5);
+    });
+
+    test("the tier doesn't change the Pre-Test or Post-Test", () => {
+        const atTier1 = buildSniperSession("POST_TEST", banks, { random: seededRandom("x") });
+        const atTier4 = buildSniperSession("POST_TEST", banks, { tier: 4, random: seededRandom("x") });
+        expect(ids(atTier4)).toEqual(ids(atTier1));
     });
 });

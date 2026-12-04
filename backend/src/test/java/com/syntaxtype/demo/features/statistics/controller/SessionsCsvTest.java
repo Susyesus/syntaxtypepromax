@@ -54,7 +54,7 @@ class SessionsCsvTest {
             + "Submitted At,Score,Accuracy (%),WPM,Correct,Errors,Total,Time (s),"
             + "Missed Bugs (Missing Terminator),Missed Bugs (Mismatched Delimiter),"
             + "Missed Bugs (Incorrect Keyword),Missed Bugs (Malformed Declaration),"
-            + "Missed Bugs (Wrong Operator),Missed Bugs (Other),Test Set";
+            + "Missed Bugs (Wrong Operator),Missed Bugs (Other),Test Set,KPM,Time per Blank (ms),Tier";
 
     @Autowired
     private MockMvc mockMvc;
@@ -247,6 +247,75 @@ class SessionsCsvTest {
         assertThat(byType.get("FALLING_WORDS").get("Game")).isEqualTo("Bug Smasher (Falling Code)");
         assertThat(missedBugs(byType.get("FALLING_WORDS"))).containsOnly("");
         assertThat(missedBugs(byType.get("SYNTAX_SAVER"))).containsOnly("");
+    }
+
+    @Test
+    @DisplayName("Syntax Sniper rows show KPM, time per blank and the Practice tier; others leave them empty")
+    void sniperColumns() throws Exception {
+        User ana = student("csv-ana-", "Ana", "Cruz", "BSIT-2A");
+        Score sniper = session(ana, "SYNTAX_SAVER", "PRACTICE", DAY);
+        sniper.setKpm(42.5);
+        sniper.setTimePerBlankMs(1_870);
+        sniper.setTier(3);
+        scoreRepository.save(sniper);
+        Score whole = session(ana, "SYNTAX_SAVER", "PRE_TEST", DAY.plusMinutes(1));
+        whole.setKpm(30.0);
+        whole.setTimePerBlankMs(2_400);
+        scoreRepository.save(whole);
+        session(ana, "SYNTAX_SAVER", "POST_TEST", DAY.plusMinutes(2));
+        session(ana, "BUG_SMASHER", "PRACTICE", DAY.plusMinutes(3));
+
+        Map<String, List<String>> byMode = rows(download("/api/analytics/sessions.csv")).stream()
+                .collect(Collectors.toMap(r -> r.get("Challenge Type") + " " + r.get("Mode"),
+                        r -> List.of(r.get("KPM"), r.get("Time per Blank (ms)"), r.get("Tier"))));
+        assertThat(byMode.get("SYNTAX_SAVER PRACTICE")).containsExactly("42.5", "1870", "3");
+        assertThat(byMode.get("SYNTAX_SAVER PRE_TEST")).containsExactly("30", "2400", "");
+        assertThat(byMode.get("SYNTAX_SAVER POST_TEST")).containsOnly("");
+        assertThat(byMode.get("BUG_SMASHER PRACTICE")).containsOnly("");
+    }
+
+    @Test
+    @DisplayName("drills.csv shows a Syntax Sniper drill's blanks, hits, figures and wrong keys by token")
+    void drillsCsvSniperColumns() throws Exception {
+        User ana = student("csv-ana-", "Ana", "Cruz", "BSIT-2A");
+        mockMvc.perform(post("/api/scores/SYNTAX_SAVER")
+                        .contentType("application/json").content("""
+                                {"score": 100, "accuracy": 67, "wpm": 0, "modeType": "PRE_TEST", "timeSpent": 9,
+                                 "correctCount": 4, "totalCount": 6, "errorCount": 2,
+                                 "drills": [
+                                   {"itemId":"T2-01","cleared":true,"timeMs":9000,"misses":2,"blanks":4,"hits":4,
+                                    "tokenMisses":{"missing-semicolon":1,"missing-parenthesis":1}},
+                                   {"itemId":"T2-02","cleared":true,"timeMs":2000,"misses":0}
+                                 ]}""")
+                        .with(as(ana)))
+                .andExpect(status().isOk());
+
+        String csv = download("/api/analytics/drills.csv");
+        assertThat(csv.split("\n")[0]).endsWith(",Test Set,Tier,Blanks,Hits,Keystroke Accuracy (%),"
+                + "Completion Time (ms),Time per Blank (ms),KPM,Token Misses (Semicolon),Token Misses (Comma),"
+                + "Token Misses (Brace),Token Misses (Parenthesis),Token Misses (Other)");
+        List<Map<String, String>> rows = rows(csv);
+        List<String> sniperCells = List.of("Tier", "Blanks", "Hits", "Keystroke Accuracy (%)", "Completion Time (ms)",
+                "Time per Blank (ms)", "KPM", "Token Misses (Semicolon)", "Token Misses (Comma)",
+                "Token Misses (Brace)", "Token Misses (Parenthesis)", "Token Misses (Other)");
+
+        // 4 hits and 2 wrong keys in 9 s plus 1 s of penalties.
+        assertThat(sniperCells.stream().map(rows.get(0)::get))
+                .containsExactly("", "4", "4", "67", "10000", "2500", "36", "1", "0", "0", "1", "0");
+        // A drill sent without the counts, as older pages do.
+        assertThat(sniperCells.stream().map(rows.get(1)::get)).containsOnly("");
+
+        // A Practice round's drills carry the round's tier.
+        mockMvc.perform(post("/api/scores/SYNTAX_SAVER")
+                        .contentType("application/json").content("""
+                                {"score": 20, "accuracy": 100, "wpm": 0, "modeType": "PRACTICE", "timeSpent": 2, "tier": 2,
+                                 "correctCount": 2, "totalCount": 2, "errorCount": 0,
+                                 "drills": [{"itemId":"P2-06","cleared":true,"timeMs":2000,"misses":0,"blanks":2,"hits":2}]}""")
+                        .with(as(ana)))
+                .andExpect(status().isOk());
+        Map<String, String> practice = rows(download("/api/analytics/drills.csv")).stream()
+                .filter(r -> "PRACTICE".equals(r.get("Mode"))).findFirst().orElseThrow();
+        assertThat(practice.get("Tier")).isEqualTo("2");
     }
 
     @Test
