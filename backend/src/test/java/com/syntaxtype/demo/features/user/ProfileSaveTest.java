@@ -9,6 +9,7 @@ import com.syntaxtype.demo.features.user.entity.User;
 import com.syntaxtype.demo.features.user.repository.StudentRepository;
 import com.syntaxtype.demo.features.user.repository.TeacherRepository;
 import com.syntaxtype.demo.features.user.repository.UserRepository;
+import com.syntaxtype.demo.support.TestAccounts;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -234,14 +235,17 @@ class ProfileSaveTest {
     @DisplayName("Teacher details form")
     class TeacherForm {
 
-        /** A teacher account made by an admin, the way the Manage Users page makes one. */
+        /**
+         * A teacher account made by an admin, the way the Manage Users page makes one.
+         * The teacher has finished account setup, which comes before the details form.
+         */
         private User createdByAdmin() throws Exception {
             User admin = saveUser("profile-a-", Role.ADMIN);
             Map<String, Object> account = account("profile-t-");
             mockMvc.perform(post("/api/auth/register/teacher").contentType("application/json").content(json(account))
                             .with(as(admin)))
                     .andExpect(status().isCreated());
-            return registered(account);
+            return TestAccounts.finishSetup(userRepository, registered(account));
         }
 
         private Map<String, Object> form() {

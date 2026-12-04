@@ -6,12 +6,15 @@ import com.syntaxtype.demo.features.user.dto.UserDTO;
 import com.syntaxtype.demo.features.user.dto.requests.ChangePasswordRequest;
 import com.syntaxtype.demo.features.user.dto.requests.TempTeacherUpdate;
 import com.syntaxtype.demo.features.user.dto.responses.AccountSetupResponse;
+import com.syntaxtype.demo.features.user.dto.responses.TemporaryPasswordResponse;
 import com.syntaxtype.demo.core.enums.Role;
 import com.syntaxtype.demo.features.user.entity.User;
 import com.syntaxtype.demo.features.user.service.AccountDeletionService;
 import com.syntaxtype.demo.features.user.service.PasswordChangeService;
+import com.syntaxtype.demo.features.user.service.PasswordResetService;
 import com.syntaxtype.demo.features.user.service.UserService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -27,6 +30,7 @@ import java.util.Optional;
 public class UserController {
     private final UserService userService;
     private final PasswordChangeService passwordChangeService;
+    private final PasswordResetService passwordResetService;
     private final AccountDeletionService accountDeletionService;
 
     @PreAuthorize("hasAnyRole('ADMIN')")
@@ -89,15 +93,21 @@ public class UserController {
         return ResponseEntity.notFound().build();
     }
 
-    // PATCH: Update password
-    @PreAuthorize("hasAnyRole('ADMIN')")
-    @PatchMapping("/{userId}/password")
-    public ResponseEntity<UserDTO> updatePassword(@PathVariable Long userId, @RequestParam String newPassword) {
-        UserDTO updated = userService.updatePassword(userId, newPassword);
-        if (updated != null) {
-            return ResponseEntity.ok(updated);
-        }
-        return ResponseEntity.notFound().build();
+    /**
+     * Gives an account a temporary password, for someone who forgot theirs: an
+     * admin for any student or teacher, a teacher for a student in one of their
+     * classes. The password is in this reply only, and the account has to choose a
+     * new one when it next signs in.
+     */
+    @PreAuthorize("hasAnyRole('ADMIN','TEACHER')")
+    @PostMapping("/{userId}/password-reset")
+    public ResponseEntity<TemporaryPasswordResponse> resetPassword(
+            @PathVariable Long userId,
+            @AuthenticationPrincipal CustomUserDetails caller) {
+        String temporaryPassword = passwordResetService.reset(userId, caller.getUser());
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(new TemporaryPasswordResponse(temporaryPassword));
     }
 
     /**

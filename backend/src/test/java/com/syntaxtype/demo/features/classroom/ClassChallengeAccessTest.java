@@ -9,6 +9,7 @@ import com.syntaxtype.demo.features.classroom.repository.ClassChallengeRepositor
 import com.syntaxtype.demo.features.lesson.repository.ScoreRepository;
 import com.syntaxtype.demo.features.user.entity.User;
 import com.syntaxtype.demo.features.user.repository.UserRepository;
+import com.syntaxtype.demo.support.TestAccounts;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -107,7 +108,7 @@ class ClassChallengeAccessTest {
         u.setEmail(u.getUsername() + "@example.invalid");
         u.setPassword("irrelevant");
         u.setUserRole(role);
-        return userRepository.save(u);
+        return TestAccounts.save(userRepository, u);
     }
 
     private static RequestPostProcessor as(User user) {

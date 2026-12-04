@@ -55,11 +55,11 @@ function Rule({ met, children }) {
 }
 
 // The live checklist under the new-password field; `checks` comes from checkNewPassword.
-export function PasswordRules({ checks }) {
+export function PasswordRules({ checks, current = "your current password" }) {
     return (
         <Stack spacing={0.75} sx={{ mt: 2 }} aria-live="polite">
             <Rule met={checks.longEnough}>At least {MIN_LENGTH} characters</Rule>
-            <Rule met={checks.different}>Different from your current password</Rule>
+            <Rule met={checks.different}>Different from {current}</Rule>
             <Rule met={checks.matches}>Passwords match</Rule>
             {checks.tooLong && (
                 <Stack direction="row" spacing={1} alignItems="center">
