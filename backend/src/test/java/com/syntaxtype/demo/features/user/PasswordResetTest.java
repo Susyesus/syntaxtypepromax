@@ -11,6 +11,7 @@ import com.syntaxtype.demo.core.security.CustomUserDetails;
 import com.syntaxtype.demo.features.user.entity.User;
 import com.syntaxtype.demo.features.user.repository.UserRepository;
 import com.syntaxtype.demo.features.user.service.PasswordResetService;
+import com.syntaxtype.demo.support.TestAccounts;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -103,20 +104,20 @@ class PasswordResetTest {
         u.setEmail(u.getUsername() + "@example.invalid");
         u.setPassword(passwordEncoder.encode(ORIGINAL));
         u.setUserRole(role);
-        return userRepository.save(u);
+        return TestAccounts.save(userRepository, u);
     }
 
     private String json(Object body) throws Exception {
         return objectMapper.writeValueAsString(body);
     }
 
-    /** Registered the way the app does it, so the account gets its profile row. */
+    /** Registered the way the app does it, so the account gets its profile row; a teacher then finishes setup. */
     private User register(String path, String prefix) throws Exception {
         String name = prefix + System.nanoTime();
         Map<String, Object> account = Map.of("username", name, "email", name + "@example.invalid", "password", ORIGINAL);
         mockMvc.perform(post(path).contentType(APPLICATION_JSON).content(json(account)).with(as(admin)))
                 .andExpect(status().isCreated());
-        return userRepository.findByUsername(name).orElseThrow();
+        return TestAccounts.finishSetup(userRepository, userRepository.findByUsername(name).orElseThrow());
     }
 
     private Map<String, Object> createClass(User owner) throws Exception {

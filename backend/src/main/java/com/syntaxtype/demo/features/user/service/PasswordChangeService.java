@@ -12,8 +12,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.nio.charset.StandardCharsets;
-
 /**
  * Lets a signed-in user change their own password.
  *
@@ -23,12 +21,6 @@ import java.nio.charset.StandardCharsets;
 @Service
 @RequiredArgsConstructor
 public class PasswordChangeService {
-
-    static final int MIN_LENGTH = 8;
-
-    // bcrypt only reads the first 72 bytes, and Spring Security rejects anything
-    // longer with an IllegalArgumentException, which would surface as a 500.
-    static final int MAX_BYTES = 72;
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
@@ -56,38 +48,22 @@ public class PasswordChangeService {
         }
 
         String newPassword = request.getNewPassword();
-        validateNewPassword(newPassword);
+        NewPasswordRules.check(newPassword);
 
         String currentPassword = request.getCurrentPassword();
         if (currentPassword == null || !passwordEncoder.matches(currentPassword, user.getPassword())) {
             loginAttemptService.loginFailed(account);
-            throw badRequest("Current password is incorrect.");
+            throw NewPasswordRules.badRequest("Current password is incorrect.");
         }
         loginAttemptService.loginSucceeded(account);
 
-        if (passwordEncoder.matches(newPassword, user.getPassword())) {
-            throw badRequest("New password must be different from the current one.");
-        }
+        // Only after the current password is proven: its answer says whether a
+        // guess equals the current password, so it must not skip the throttle.
+        NewPasswordRules.checkDifferent(newPassword, user.getPassword(), passwordEncoder);
 
         user.setPassword(passwordEncoder.encode(newPassword));
         user.setTempPassword(false);
         user.setPasswordVersion(user.getPasswordVersion() + 1);
         return jwtUtil.generateToken(userRepository.save(user));
-    }
-
-    private static void validateNewPassword(String newPassword) {
-        if (newPassword == null || newPassword.isEmpty()) {
-            throw badRequest("New password is required.");
-        }
-        if (newPassword.codePointCount(0, newPassword.length()) < MIN_LENGTH) {
-            throw badRequest("New password must be at least " + MIN_LENGTH + " characters.");
-        }
-        if (newPassword.getBytes(StandardCharsets.UTF_8).length > MAX_BYTES) {
-            throw badRequest("New password must be at most " + MAX_BYTES + " bytes.");
-        }
-    }
-
-    private static ResponseStatusException badRequest(String reason) {
-        return new ResponseStatusException(HttpStatus.BAD_REQUEST, reason);
     }
 }

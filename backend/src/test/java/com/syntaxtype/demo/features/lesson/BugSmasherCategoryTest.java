@@ -11,6 +11,7 @@ import com.syntaxtype.demo.features.statistics.entity.Leaderboard;
 import com.syntaxtype.demo.features.statistics.repository.LeaderboardRepository;
 import com.syntaxtype.demo.features.user.entity.User;
 import com.syntaxtype.demo.features.user.repository.UserRepository;
+import com.syntaxtype.demo.support.TestAccounts;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -96,7 +97,7 @@ class BugSmasherCategoryTest {
         u.setEmail(u.getUsername() + "@example.invalid");
         u.setPassword("irrelevant");
         u.setUserRole(role);
-        return userRepository.save(u);
+        return TestAccounts.save(userRepository, u);
     }
 
     private RequestPostProcessor as(User user) {

@@ -208,6 +208,18 @@ class ChangeOwnPasswordTest {
         }
 
         @Test
+        @DisplayName("with the wrong current password, even when the new one is the current password")
+        void currentPasswordIsCheckedFirst() throws Exception {
+            String token = tokenFor(student.getEmail(), ORIGINAL);
+
+            // Answering "must be different" here would confirm a guess at the current
+            // password, sent as the new one, before the lockout counted anything.
+            changePassword(token, "not-the-password", ORIGINAL)
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.message").value("Current password is incorrect."));
+        }
+
+        @Test
         @DisplayName("wrong guesses count toward the same lockout as login")
         void wrongGuessesShareTheLoginLockout() throws Exception {
             String token = tokenFor(student.getEmail(), ORIGINAL);
