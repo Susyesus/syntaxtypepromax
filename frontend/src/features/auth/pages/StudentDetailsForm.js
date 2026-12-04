@@ -3,8 +3,10 @@ import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
 // IMPORTANT: Please ensure these paths are correct relative to StudentDetailsForm.js (src/pages/StudentDetailsForm.js)
 // and that the files exist in src/utils/ with the correct casing.
+import { API_BASE } from '../../../shared/api/client';
 import { getAuthToken } from '../../../shared/auth/AuthUtils';
 import { getUserId, getUserRole } from '../../../shared/auth/JwtUtils';
+import { isFilled } from '../../../shared/auth/profileCompleteness';
 
 // Material-UI Imports
 import {
@@ -53,13 +55,13 @@ const StudentDetailsForm = () => {
 
     const validateForm = () => {
         let tempErrors = {};
-        if (!firstName) tempErrors.firstName = "First Name is required.";
-        if (!lastName) tempErrors.lastName = "Last Name is required.";
-        if (!universityEmail) tempErrors.universityEmail = "University Email is required.";
-        if (!course) tempErrors.course = "Course is required.";
-        if (!yearLevel) tempErrors.yearLevel = "Year Level is required.";
-        if (!className) tempErrors.className = "Class Name is required.";
-        if (!section) tempErrors.section = "Section is required.";
+        if (!isFilled(firstName)) tempErrors.firstName = "First Name is required.";
+        if (!isFilled(lastName)) tempErrors.lastName = "Last Name is required.";
+        if (!isFilled(universityEmail)) tempErrors.universityEmail = "University Email is required.";
+        if (!isFilled(course)) tempErrors.course = "Course is required.";
+        if (!isFilled(yearLevel)) tempErrors.yearLevel = "Year Level is required.";
+        if (!isFilled(className)) tempErrors.className = "Class Name is required.";
+        if (!isFilled(section)) tempErrors.section = "Section is required.";
         setErrors(tempErrors);
         return Object.keys(tempErrors).length === 0;
     };
@@ -82,7 +84,7 @@ const StudentDetailsForm = () => {
 
         try {
             const token = getAuthToken();
-            await axios.post(`/api/students?userId=${userId}`, {
+            await axios.post(`${API_BASE}/api/students?userId=${userId}`, {
                 firstName,
                 lastName,
                 universityEmail,

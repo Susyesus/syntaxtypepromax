@@ -2,8 +2,10 @@
 import React, { useEffect, useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import axios from 'axios';
+import { API_BASE } from '../../shared/api/client';
 import { getAuthToken } from '../../shared/auth/AuthUtils';
 import { getUserRole, getUserId, getIsTempPassword } from '../../shared/auth/JwtUtils';
+import { isStudentProfileComplete, isTeacherProfileComplete } from '../../shared/auth/profileCompleteness';
 
 const ProtectedRoute = ({ children, allowedRoles }) => {
     const [isLoading, setIsLoading] = useState(true);
@@ -45,16 +47,12 @@ const ProtectedRoute = ({ children, allowedRoles }) => {
 
             if (authorized && currentUserRole === 'STUDENT' && currentUserId) {
                 try {
-                    const studentDetailsResponse = await axios.get(`/api/students/user/${currentUserId}`, {
+                    const studentDetailsResponse = await axios.get(`${API_BASE}/api/students/user/${currentUserId}`, {
                         headers: {
                             Authorization: `Bearer ${token}`
                         }
                     });
-                    if (!studentDetailsResponse.data || Object.keys(studentDetailsResponse.data).length === 0) {
-                        studentProfileComplete = false;
-                    } else {
-                        studentProfileComplete = true;
-                    }
+                    studentProfileComplete = isStudentProfileComplete(studentDetailsResponse.data);
                 } catch (error) {
                     if (error.response && error.response.status === 404) {
                         studentProfileComplete = false;
@@ -65,16 +63,12 @@ const ProtectedRoute = ({ children, allowedRoles }) => {
                 }
             } else if (authorized && currentUserRole === 'TEACHER' && currentUserId && !isTemporaryPassword) {
                 try {
-                    const teacherDetailsResponse = await axios.get(`/api/teachers/user/${currentUserId}`, {
+                    const teacherDetailsResponse = await axios.get(`${API_BASE}/api/teachers/user/${currentUserId}`, {
                         headers: {
                             Authorization: `Bearer ${token}`
                         }
                     });
-                    if (!teacherDetailsResponse.data || Object.keys(teacherDetailsResponse.data).length === 0) {
-                        teacherProfileComplete = false;
-                    } else {
-                        teacherProfileComplete = true;
-                    }
+                    teacherProfileComplete = isTeacherProfileComplete(teacherDetailsResponse.data);
                 } catch (error) {
                     if (error.response && error.response.status === 404) {
                         teacherProfileComplete = false;
