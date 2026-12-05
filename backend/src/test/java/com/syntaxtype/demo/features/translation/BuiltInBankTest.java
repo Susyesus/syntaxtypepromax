@@ -15,8 +15,8 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * The built-in prompt banks, which moved here from the frontend's
- * translationPrompts.js with their checks: 32 prompts each, 8 per topic, the
+ * The built-in prompt banks, which moved here from the frontend (the old
+ * translationPrompts.js and its tests): 32 prompts each, 8 per topic, the
  * two banks kept apart so Practice can't leak the test, and ids that never
  * match the first question set's.
  */
@@ -46,6 +46,21 @@ class BuiltInBankTest {
             assertThat(p.id()).matches("^T2-\\d{2}$");
             assertThat(practiceIds).doesNotContain(p.id());
         });
+        assertThat(practiceIds).hasSize(banks.practice().size());
+        assertThat(banks.test().stream().map(Prompt::id).distinct()).hasSize(banks.test().size());
+    }
+
+    @Test
+    @DisplayName("never accept a Practice answer for a test prompt, so Practice can't hand out test answers")
+    void practiceLeaksNoTestAnswer() {
+        for (Prompt practice : banks.practice()) {
+            for (String answer : practice.acceptedAnswers()) {
+                for (Prompt test : banks.test()) {
+                    assertThat(AnswerCheck.check(answer, test.acceptedAnswers()).correct())
+                            .as("%s's %s for %s", practice.id(), answer, test.id()).isFalse();
+                }
+            }
+        }
     }
 
     @Test

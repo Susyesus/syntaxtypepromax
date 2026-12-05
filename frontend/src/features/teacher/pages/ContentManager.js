@@ -14,9 +14,7 @@ import {
 import {
     practiceBank as sniperPractice, testBank as sniperTest,
 } from "../../syntax-sniper/data/syntaxSniperDrills";
-import {
-    practiceBank as ttPractice, testBank as ttTest,
-} from "../../translation-terminal/data/translationPrompts";
+import { fetchBuiltInBanks } from "../../translation-terminal/data/translationApi";
 import {
     practiceBank as fallPractice, testBank as fallTest,
 } from "../../falling-code/data/fallingBanks";
@@ -57,8 +55,15 @@ const EMPTY = {
     position: null,
 };
 
-/** Built-in banks, shaped for import. Mirrors what each game ships with. */
-function builtInRows(game) {
+// A prompt with no variants imports without the field, so its JSON stays as an author would write it.
+const withoutEmptyVariants = ({ acceptedVariants, ...prompt }) =>
+    (acceptedVariants?.length ? { ...prompt, acceptedVariants } : prompt);
+
+/**
+ * Built-in banks, shaped for import. Mirrors what each game ships with, except
+ * Translation Terminal's, whose answers are only on the server (SRS 3.4).
+ */
+async function builtInRows(game) {
     const G = CONTENT_GAME;
     const B = CONTENT_BANK;
     if (game === G.SNIPER) {
@@ -68,9 +73,10 @@ function builtInRows(game) {
         ];
     }
     if (game === G.TRANSLATION) {
+        const banks = await fetchBuiltInBanks();
         return [
-            ...toImportRows(game, B.PRACTICE, "PROMPT", ttPractice),
-            ...toImportRows(game, B.TEST, "PROMPT", ttTest),
+            ...toImportRows(game, B.PRACTICE, "PROMPT", banks.practice, withoutEmptyVariants),
+            ...toImportRows(game, B.TEST, "PROMPT", banks.test, withoutEmptyVariants),
         ];
     }
     // Falling Code's bank is an object of pools rather than a flat list, so each
@@ -159,7 +165,7 @@ export default function ContentManager() {
 
     const runImport = async () => {
         try {
-            const result = await importContent(builtInRows(game), false);
+            const result = await importContent(await builtInRows(game), false);
             setToast({
                 severity: "success",
                 text: `Imported ${result.written} item(s). Existing items were left untouched.`,
@@ -230,7 +236,9 @@ export default function ContentManager() {
                                     label="Content (JSON)" multiline minRows={6} value={draft.payload}
                                     onChange={(e) => setDraft({ ...draft, payload: e.target.value })}
                                     InputProps={{ sx: { fontFamily: "monospace", fontSize: 13 } }}
-                                    helperText='Prompt example: {"prompt":"Declare an int named n set to 0.","solution":"int n = 0;","damage":10}'
+                                    helperText={game === CONTENT_GAME.TRANSLATION
+                                        ? 'Prompt example: {"prompt":"Decrease lives by one.","solution":"lives--;","acceptedVariants":["--lives;","lives -= 1;"],"damage":10}. acceptedVariants is optional: other ways to write the same C that also count as right. Spacing never matters.'
+                                        : 'Prompt example: {"prompt":"Declare an int named n set to 0.","solution":"int n = 0;","damage":10}'}
                                 />
                                 <Stack direction="row" spacing={1}>
                                     <Button variant="contained" onClick={save}>Save</Button>

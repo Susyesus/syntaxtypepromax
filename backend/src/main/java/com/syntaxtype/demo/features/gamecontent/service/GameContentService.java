@@ -19,7 +19,14 @@ public class GameContentService {
 
     private final GameContentRepository repository;
 
+    /**
+     * What a game loads to play. Never Translation Terminal's prompts: their
+     * payloads hold the answers, and the game gets each round's prompts,
+     * without answers, from /api/translation (SRS 3.4). An empty list also
+     * sends a tab opened before that change back to its own built-in bank.
+     */
     public List<GameContentDTO> findForPlay(ContentGame game, ContentBank bank) {
+        if (game == ContentGame.TRANSLATION) return List.of();
         return repository
                 .findByGameAndBankAndActiveTrueOrderByPositionAscContentIdAsc(game, bank)
                 .stream().map(this::toDTO).toList();

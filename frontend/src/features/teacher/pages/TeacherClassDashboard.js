@@ -137,6 +137,7 @@ const TeacherClassDashboard = () => {
     const exportCsv = () => downloadCsv('/api/analytics/students.csv', 'students_analytics.csv');
     const exportProgressCsv = () => downloadCsv('/api/analytics/progress.csv', 'progress_pre_post.csv');
     const exportSessionsCsv = () => downloadCsv('/api/analytics/sessions.csv', 'sessions.csv');
+    const exportTranslationCsv = () => downloadCsv('/api/analytics/translation-items.csv', 'translation_answers.csv');
 
     const rows = useMemo(() => {
         const built = students.map((s) => {
@@ -341,6 +342,16 @@ const TeacherClassDashboard = () => {
                                         sx={{ borderColor: 'primary.main', color: 'primary.main', textTransform: 'none' }}
                                     >
                                         Export Sessions CSV
+                                    </Button>
+                                </Tooltip>
+                                <Tooltip title="Every Translation Terminal prompt shown: what the student typed, the result, the time and the first wrong token">
+                                    <Button
+                                        variant="outlined"
+                                        startIcon={<DownloadIcon />}
+                                        onClick={exportTranslationCsv}
+                                        sx={{ borderColor: 'primary.main', color: 'primary.main', textTransform: 'none' }}
+                                    >
+                                        Export Translation Answers CSV
                                     </Button>
                                 </Tooltip>
                             </Stack>
