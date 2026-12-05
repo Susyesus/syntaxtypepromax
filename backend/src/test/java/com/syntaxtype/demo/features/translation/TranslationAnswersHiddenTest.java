@@ -2,7 +2,11 @@ package com.syntaxtype.demo.features.translation;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.syntaxtype.demo.core.enums.ContentBank;
+import com.syntaxtype.demo.core.enums.ContentGame;
 import com.syntaxtype.demo.core.enums.Role;
+import com.syntaxtype.demo.features.gamecontent.entity.GameContent;
+import com.syntaxtype.demo.features.gamecontent.repository.GameContentRepository;
 import com.syntaxtype.demo.features.lesson.repository.ScoreRepository;
 import com.syntaxtype.demo.features.translation.repository.TranslationAttemptItemRepository;
 import com.syntaxtype.demo.features.translation.repository.TranslationAttemptRepository;
@@ -50,6 +54,7 @@ class TranslationAnswersHiddenTest {
     @Autowired private TranslationAttemptRepository attemptRepository;
     @Autowired private TranslationAttemptItemRepository itemRepository;
     @Autowired private TranslationBank bank;
+    @Autowired private GameContentRepository gameContentRepository;
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -61,12 +66,7 @@ class TranslationAnswersHiddenTest {
     void setUp() {
         cleanUp();
         api = new TranslationApi(mockMvc);
-        User u = new User();
-        u.setUsername("tt-hidden-" + System.nanoTime());
-        u.setEmail(u.getUsername() + "@example.invalid");
-        u.setPassword("irrelevant");
-        u.setUserRole(Role.STUDENT);
-        student = TestAccounts.save(userRepository, u);
+        student = account("tt-hidden-", Role.STUDENT);
     }
 
     @AfterEach
@@ -75,6 +75,7 @@ class TranslationAnswersHiddenTest {
         attemptRepository.deleteAll();
         drillAttemptRepository.deleteAll();
         scoreRepository.deleteAll();
+        gameContentRepository.deleteAll();
     }
 
     @Test
@@ -101,6 +102,48 @@ class TranslationAnswersHiddenTest {
     void builtInIsStaffOnly() throws Exception {
         mockMvc.perform(get("/api/translation/built-in").with(TranslationApi.as(student)))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @DisplayName("nor in the game content a game loads, though staff still edit it and other games still load theirs")
+    void notInGameContent() throws Exception {
+        author(ContentGame.TRANSLATION, "{\"prompt\":\"Set n to 7.\",\"solution\":\"n = 7;\",\"acceptedVariants\":[\"n=7+0;\"]}");
+        author(ContentGame.SNIPER, "{\"title\":\"Semicolon\",\"template\":\"int x = 1_\",\"answers\":[\";\"]}");
+        User teacher = account("tt-hidden-teacher-", Role.TEACHER);
+
+        for (User who : List.of(student, teacher)) {
+            String translation = body(get("/api/game-content").param("game", "TRANSLATION").param("bank", "PRACTICE"), who);
+            assertThat(translation).as("Translation play content for %s", who.getUserRole()).isEqualTo("[]");
+        }
+        assertThat(body(get("/api/game-content").param("game", "SNIPER").param("bank", "PRACTICE"), student))
+                .contains("Semicolon");
+        assertThat(body(get("/api/game-content/manage").param("game", "TRANSLATION"), teacher))
+                .contains("n = 7;").contains("n=7+0;");
+    }
+
+    private void author(ContentGame game, String payload) {
+        GameContent c = new GameContent();
+        c.setGame(game);
+        c.setBank(ContentBank.PRACTICE);
+        c.setItemType(game == ContentGame.TRANSLATION ? "PROMPT" : "DRILL");
+        c.setPayload(payload);
+        c.setActive(true);
+        gameContentRepository.save(c);
+    }
+
+    private String body(org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder request, User who)
+            throws Exception {
+        return mockMvc.perform(request.with(TranslationApi.as(who))).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+    }
+
+    private User account(String prefix, Role role) {
+        User u = new User();
+        u.setUsername(prefix + System.nanoTime());
+        u.setEmail(u.getUsername() + "@example.invalid");
+        u.setPassword("irrelevant");
+        u.setUserRole(role);
+        return TestAccounts.save(userRepository, u);
     }
 
     /** Every prompt of the round, each answered wrong, then right where the round can repeat it. */
