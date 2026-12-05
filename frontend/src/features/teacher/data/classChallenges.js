@@ -94,7 +94,9 @@ export function cleanVariants(variants, solution) {
     return [...kept];
 }
 
-function itemErrors(game, item) {
+// The field errors of one question. The Content Manager checks its Bug
+// Smasher and Translation items with the same rules.
+export function itemErrors(game, item) {
     const errors = {};
     const put = (field, message) => { if (message) errors[field] = message; };
 
