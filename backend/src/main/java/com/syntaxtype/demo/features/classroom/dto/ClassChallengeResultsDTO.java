@@ -15,7 +15,12 @@ public record ClassChallengeResultsDTO(ClassChallengeDTO challenge, List<Student
                                  List<Attempt> attempts) {
     }
 
+    /**
+     * finished is false for a server-checked round the student hasn't answered
+     * every question of yet: its counts so far cover the questions answered,
+     * and submittedAt is when it started.
+     */
     public record Attempt(int score, int correctCount, int totalCount, int accuracy,
-                          int durationSeconds, Instant submittedAt) {
+                          int durationSeconds, Instant submittedAt, boolean finished) {
     }
 }

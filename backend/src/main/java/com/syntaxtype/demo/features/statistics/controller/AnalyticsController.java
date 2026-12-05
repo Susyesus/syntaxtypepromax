@@ -1,5 +1,6 @@
 package com.syntaxtype.demo.features.statistics.controller;
 
+import com.syntaxtype.demo.core.util.CsvExport;
 import com.syntaxtype.demo.features.lesson.entity.BugMisses;
 import com.syntaxtype.demo.features.lesson.entity.DrillAttempt;
 import com.syntaxtype.demo.features.lesson.entity.TokenMisses;
@@ -19,8 +20,6 @@ import com.syntaxtype.demo.features.translation.repository.TranslationAttemptIte
 import com.syntaxtype.demo.features.user.entity.Student;
 import com.syntaxtype.demo.features.user.repository.StudentRepository;
 import lombok.RequiredArgsConstructor;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,11 +27,8 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -67,13 +63,6 @@ public class AnalyticsController {
     // and FALLING_WORDS for Bug Smasher sessions saved before December 2026.
     private static final List<String> STUDY_CHALLENGE_TYPES =
             Stream.concat(GAME_LABELS.keySet().stream(), Stream.of("FALLING_WORDS")).toList();
-
-    /**
-     * The one pattern every exported timestamp uses, day first (SRS v3.0 T6.2
-     * item 3, SDD 3.1.7). The MVP data flagged "POST before PRE" on 90 of 90
-     * pairs because two exports wrote their dates differently.
-     */
-    private static final DateTimeFormatter EXPORT_TIME = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss");
 
     /**
      * The game a score belongs to. Bug Smasher saved its scores as
@@ -329,9 +318,8 @@ public class AnalyticsController {
         return matched == 0 ? "expected" : "variant " + matched;
     }
 
-    /** Server times are Instants; shown in the server's zone, like the LocalDateTimes the other columns hold. */
     private static String exportTime(Instant t) {
-        return t == null ? "" : exportTime(LocalDateTime.ofInstant(t, ZoneId.systemDefault()));
+        return CsvExport.time(t);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -592,7 +580,7 @@ public class AnalyticsController {
     }
 
     private static String exportTime(LocalDateTime t) {
-        return t == null ? "" : EXPORT_TIME.format(t);
+        return CsvExport.time(t);
     }
 
     /** A whole number without a trailing ".0", the way the database shows it. */
@@ -605,25 +593,10 @@ public class AnalyticsController {
     }
 
     private ResponseEntity<byte[]> csvResponse(String content, String filename) {
-        byte[] body = content.getBytes(StandardCharsets.UTF_8);
-        HttpHeaders headers = new HttpHeaders();
-        headers.setContentType(MediaType.parseMediaType("text/csv; charset=UTF-8"));
-        headers.set(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + filename + "\"");
-        headers.setContentLength(body.length);
-        return ResponseEntity.ok().headers(headers).body(body);
+        return CsvExport.response(content, filename);
     }
 
-    /**
-     * One CSV cell. Names and sections are typed by students, and a cell that
-     * starts with = + - @ (or a tab or carriage return) runs as a formula when
-     * the file opens in a spreadsheet, so it gets a leading ' to stay text. A
-     * cell with a comma, quote or line break is quoted.
-     */
     private static String csv(String value) {
-        if (value == null) return "";
-        String text = !value.isEmpty() && "=+-@\t\r".indexOf(value.charAt(0)) >= 0 ? "'" + value : value;
-        boolean quote = text.indexOf(',') >= 0 || text.indexOf('"') >= 0
-                || text.indexOf('\n') >= 0 || text.indexOf('\r') >= 0;
-        return quote ? "\"" + text.replace("\"", "\"\"") + "\"" : text;
+        return CsvExport.cell(value);
     }
 }

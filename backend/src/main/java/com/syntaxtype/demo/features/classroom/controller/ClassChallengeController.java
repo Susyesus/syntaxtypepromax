@@ -1,11 +1,17 @@
 package com.syntaxtype.demo.features.classroom.controller;
 
 import com.syntaxtype.demo.core.security.CustomUserDetails;
+import com.syntaxtype.demo.core.util.CsvExport;
 import com.syntaxtype.demo.features.classroom.dto.ChallengeAttemptRequest;
+import com.syntaxtype.demo.features.classroom.dto.ChallengeRoundDtos.CheckReply;
+import com.syntaxtype.demo.features.classroom.dto.ChallengeRoundDtos.CheckRequest;
+import com.syntaxtype.demo.features.classroom.dto.ChallengeRoundDtos.RoundView;
+import com.syntaxtype.demo.features.classroom.dto.ChallengeRoundDtos.ShownQuestion;
 import com.syntaxtype.demo.features.classroom.dto.ChallengeAttemptResultDTO;
 import com.syntaxtype.demo.features.classroom.dto.ClassChallengeDTO;
 import com.syntaxtype.demo.features.classroom.dto.ClassChallengeRequest;
 import com.syntaxtype.demo.features.classroom.dto.ClassChallengeResultsDTO;
+import com.syntaxtype.demo.features.classroom.service.ClassChallengeRounds;
 import com.syntaxtype.demo.features.classroom.service.ClassChallengeService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -26,6 +32,7 @@ import java.util.List;
 public class ClassChallengeController {
 
     private final ClassChallengeService service;
+    private final ClassChallengeRounds rounds;
 
     // ── Teacher (class owner) or admin ────────────────────────────────────
 
@@ -108,5 +115,48 @@ public class ClassChallengeController {
             @RequestBody ChallengeAttemptRequest request,
             @AuthenticationPrincipal CustomUserDetails principal) {
         return ResponseEntity.ok(service.recordAttempt(challengeId, principal.getUser(), request));
+    }
+
+    // ── Translation challenges, checked on the server ─────────────────────
+
+    /** Starts a round, using an attempt, or picks up the student's unfinished one. */
+    @PreAuthorize("hasRole('STUDENT')")
+    @PostMapping("/api/class-challenges/{challengeId}/rounds")
+    public ResponseEntity<RoundView> startRound(
+            @PathVariable Long challengeId,
+            @AuthenticationPrincipal CustomUserDetails principal) {
+        return ResponseEntity.ok(rounds.start(challengeId, principal.getUser()));
+    }
+
+    @PreAuthorize("hasRole('STUDENT')")
+    @PostMapping("/api/class-challenges/{challengeId}/rounds/{attemptId}/items/{position}")
+    public ResponseEntity<ShownQuestion> showQuestion(
+            @PathVariable Long challengeId,
+            @PathVariable Long attemptId,
+            @PathVariable int position,
+            @AuthenticationPrincipal CustomUserDetails principal) {
+        return ResponseEntity.ok(rounds.show(challengeId, attemptId, position, principal.getUser()));
+    }
+
+    @PreAuthorize("hasRole('STUDENT')")
+    @PostMapping("/api/class-challenges/{challengeId}/rounds/{attemptId}/items/{position}/check")
+    public ResponseEntity<CheckReply> checkAnswer(
+            @PathVariable Long challengeId,
+            @PathVariable Long attemptId,
+            @PathVariable int position,
+            @RequestBody(required = false) CheckRequest request,
+            @AuthenticationPrincipal CustomUserDetails principal) {
+        return ResponseEntity.ok(rounds.check(challengeId, attemptId, position, request, principal.getUser()));
+    }
+
+    /** Every answer given to a Translation challenge, one row per question shown. */
+    @PreAuthorize("hasAnyRole('ADMIN','TEACHER')")
+    @GetMapping("/api/classes/{classroomId}/challenges/{challengeId}/answers.csv")
+    public ResponseEntity<byte[]> answersCsv(
+            @PathVariable Long classroomId,
+            @PathVariable Long challengeId,
+            @AuthenticationPrincipal CustomUserDetails principal) {
+        return CsvExport.response(rounds.answersCsv(classroomId, challengeId, principal.getUser()),
+                "challenge_" + challengeId + "_answers.csv");
     }
 }
