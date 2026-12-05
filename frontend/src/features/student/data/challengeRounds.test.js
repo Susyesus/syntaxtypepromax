@@ -3,21 +3,17 @@
 // the keyboard and the clock do.
 
 import {
-    sniperSeconds, translationSeconds, sniperSegments, roundSummary,
-    startSniper, sniperReducer, startTranslation, translationReducer, WRONG_KEY_PENALTY,
+    sniperSeconds, sniperSegments, roundSummary, startSniper, sniperReducer, WRONG_KEY_PENALTY,
 } from "./challengeRounds";
 
 const drill = (code, answers, title = "t") => ({ title, code, answers, difficulty: "medium" });
-const prompt = (text, solution) => ({ prompt: text, solution, difficulty: "easy" });
 const play = (reducer, state, actions) => actions.reduce(reducer, state);
 const keys = (...chars) => chars.map((key) => ({ type: "key", key }));
 
 describe("timers", () => {
-    test("keep the games' base times and stretch for long questions", () => {
+    test("keep the game's base time and stretch for long questions", () => {
         expect(sniperSeconds(drill("a_b_", [";", ";"]))).toBe(25);
         expect(sniperSeconds(drill("_".repeat(10), new Array(10).fill(";")))).toBe(40);
-        expect(translationSeconds(prompt("p", "int x = 0;"))).toBe(20);
-        expect(translationSeconds(prompt("p", "x".repeat(100)))).toBe(60);
     });
 });
 
@@ -70,32 +66,6 @@ describe("Syntax Sniper round", () => {
     test("ignores input after the round ends", () => {
         const done = play(sniperReducer, startSniper(items), keys(";", ")", "}"));
         expect(play(sniperReducer, done, [...keys(";"), { type: "tick", seconds: 99 }])).toBe(done);
-    });
-});
-
-describe("Translation Terminal round", () => {
-    const items = [prompt("Declare score as 0", "int score = 0;"), prompt("Print hi", 'printf("hi");')];
-
-    test("grades with the game's whitespace-tolerant comparison", () => {
-        const state = play(translationReducer, startTranslation(items), [
-            { type: "submit", answer: "int score=0;" },
-            { type: "submit", answer: 'printf("hi")' },
-        ]);
-        expect(state.done).toBe(true);
-        expect(state.results).toEqual([{ correct: true }, { correct: false }]);
-        expect(roundSummary(state)).toMatchObject({ correct: 1, total: 2, accuracy: 50, score: 50 + 20 * 5 });
-    });
-
-    test("an empty answer doesn't use up the question", () => {
-        const start = startTranslation(items);
-        expect(translationReducer(start, { type: "submit", answer: "   " })).toBe(start);
-    });
-
-    test("running out of time marks the question wrong and says so", () => {
-        const state = play(translationReducer, startTranslation(items), [{ type: "tick", seconds: 20 }]);
-        expect(state.results).toEqual([{ correct: false }]);
-        expect(state.feedback).toMatchObject({ correct: false, timedOut: true });
-        expect(state.index).toBe(1);
     });
 });
 

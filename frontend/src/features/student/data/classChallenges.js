@@ -20,11 +20,20 @@ export function attemptsInfo(challenge) {
     return { used, max, remaining, exhausted: remaining === 0 };
 }
 
-export function attemptsLabel(challenge) {
+function limitLabel(challenge) {
     const { used, max, remaining } = attemptsInfo(challenge);
     if (max == null) return used === 0 ? "Unlimited attempts" : `Unlimited attempts · played ${plural(used, "time")}`;
     if (remaining === 0) return `All ${plural(max, "attempt")} used`;
     return `${remaining} of ${plural(max, "attempt")} left`;
+}
+
+export const attemptsLabel = (challenge) =>
+    (challenge.openRound ? `${limitLabel(challenge)} · round in progress` : limitLabel(challenge));
+
+/** The play button's word: an unfinished Translation round is resumed, not started again. */
+export function playLabel(challenge) {
+    if (challenge.openRound) return "Resume";
+    return attemptsInfo(challenge).used > 0 ? "Play again" : "Play";
 }
 
 /** Whether the student can start a round now, and if not, why. */
@@ -32,6 +41,8 @@ export function playState(challenge) {
     if (!PLAYABLE_GAMES.includes(challenge.game)) {
         return { canPlay: false, reason: "Bug Smasher challenges open soon." };
     }
+    // An unfinished round has already used its attempt, so it can always be picked up.
+    if (challenge.openRound) return { canPlay: true, reason: null };
     const { max, exhausted } = attemptsInfo(challenge);
     if (exhausted) return { canPlay: false, reason: `You've used all ${plural(max, "attempt")}.` };
     return { canPlay: true, reason: null };

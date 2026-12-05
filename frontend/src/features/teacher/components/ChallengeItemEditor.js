@@ -171,6 +171,13 @@ function TranslationFields({ item, errors, showErrors, onChange }) {
                 onChange={(e) => onChange({ solution: e.target.value })}
                 inputProps={{ maxLength: LIMITS.SOLUTION }}
             />
+            <Field
+                label="Also accept (optional)" name="acceptedVariants" errors={errors} showErrors={showErrors} sx={mono}
+                multiline minRows={2}
+                value={(item.acceptedVariants || []).join('\n')}
+                helperText={`Other ways to write it that also count as right, one per line (up to ${LIMITS.MAX_VARIANTS}), e.g. score = score + 1; for score++;`}
+                onChange={(e) => onChange({ acceptedVariants: e.target.value.split('\n') })}
+            />
             <DifficultyField value={item.difficulty} onChange={(difficulty) => onChange({ difficulty })} />
         </Stack>
     );

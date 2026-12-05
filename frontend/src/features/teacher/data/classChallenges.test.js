@@ -6,8 +6,8 @@
 
 import { authFetch } from "../../../shared/api/authFetch";
 import {
-    GAMES, blankItem, countBlanks, syncAnswers, validateChallenge, toRequest, fromChallenge,
-    listChallenges, createChallenge, updateChallenge, deleteChallenge, setVisibility, emptyForm, getResults,
+    GAMES, blankItem, cleanVariants, countBlanks, syncAnswers, validateChallenge, toRequest, fromChallenge,
+    listChallenges, createChallenge, updateChallenge, deleteChallenge, setVisibility, emptyForm, getResults, getAnswersCsv,
 } from "./classChallenges";
 
 jest.mock("../../../shared/api/authFetch", () => ({ authFetch: jest.fn() }));
@@ -87,6 +87,43 @@ describe("validateChallenge", () => {
     });
 });
 
+describe("other accepted answers for a Translation question", () => {
+    const withVariants = (acceptedVariants, solution = "x++;") => ({ ...prompt("Add one to x.", solution), acceptedVariants });
+    const ten = Array.from({ length: 10 }, (_, i) => `x = x + ${i + 1};`);
+
+    test("are kept as the server keeps them: trimmed, without blanks, repeats or the solution", () => {
+        expect(cleanVariants(["  x += 1; ", "", "x += 1;", " x++; ", "\r", "++x;\r"], " x++; "))
+            .toEqual(["x += 1;", "++x;"]);
+        expect(cleanVariants(undefined, "x++;")).toEqual([]);
+    });
+
+    test("a new question starts with none", () => {
+        expect(blankItem("TRANSLATION").acceptedVariants).toEqual([]);
+    });
+
+    test("each is at most 300 characters, and there are at most 10", () => {
+        const long = validateChallenge("TRANSLATION", form("TRANSLATION", [withVariants(["x".repeat(301)])]));
+        expect(long.items[0].acceptedVariants).toBe("Each answer must be at most 300 characters.");
+
+        const eleven = validateChallenge("TRANSLATION", form("TRANSLATION", [withVariants([...ten, "++x;"])]));
+        expect(eleven.items[0].acceptedVariants).toBe("At most 10 other answers.");
+    });
+
+    test("blank lines, repeats and the solution don't count towards the 10", () => {
+        const items = [withVariants([...ten, "", "  ", ten[0], "x++;"])];
+        expect(validateChallenge("TRANSLATION", form("TRANSLATION", items)).valid).toBe(true);
+        expect(toRequest("TRANSLATION", form("TRANSLATION", items)).items[0].acceptedVariants).toEqual(ten);
+    });
+
+    test("are sent only when there are some", () => {
+        const none = toRequest("TRANSLATION", form("TRANSLATION", [withVariants(["", " "])]));
+        expect(none.items[0]).not.toHaveProperty("acceptedVariants");
+
+        const some = toRequest("TRANSLATION", form("TRANSLATION", [withVariants(["x += 1;", ""])]));
+        expect(some.items[0]).toEqual({ prompt: "Add one to x.", solution: "x++;", acceptedVariants: ["x += 1;"], difficulty: "medium" });
+    });
+});
+
 describe("toRequest / fromChallenge", () => {
     test("sends only what the server reads, with no limit when it's switched off", () => {
         const body = toRequest("SNIPER", form("SNIPER", [sniper(" x_ ", [";"])], {
@@ -111,6 +148,15 @@ describe("toRequest / fromChallenge", () => {
         expect(roundTrip).toEqual({ ...saved, instructions: "" });
     });
 
+    test("an edit keeps a Translation question's other answers and topic", () => {
+        const saved = {
+            game: "TRANSLATION", title: "Week 3", instructions: "Go", maxAttempts: null, visible: true,
+            items: [{ prompt: "p", solution: "x++;", acceptedVariants: ["x += 1;", "++x;"], difficulty: "easy", topic: "operators" }],
+        };
+        expect(fromChallenge(saved).items[0].acceptedVariants).toEqual(["x += 1;", "++x;"]);
+        expect(toRequest("TRANSLATION", fromChallenge(saved))).toEqual(saved);
+    });
+
     test("a Bug Smasher line saved without a kind of bug opens with that field empty", () => {
         const saved = {
             game: "FALLING", title: "Bugs",
@@ -131,6 +177,28 @@ describe("API", () => {
 
         expect(authFetch).toHaveBeenCalledWith("/api/classes/7/challenges/3/results");
         expect(result.ok).toBe(true);
+    });
+
+    test("downloads a Translation challenge's answers as CSV text", async () => {
+        authFetch.mockResolvedValue({ ok: true, status: 200, text: async () => "Name,Username\nAnn,ann\n" });
+
+        const result = await getAnswersCsv(7, 3);
+
+        expect(authFetch).toHaveBeenCalledWith("/api/classes/7/challenges/3/answers.csv");
+        expect(result).toEqual({ ok: true, text: "Name,Username\nAnn,ann\n" });
+    });
+
+    test("a refused or failed answers download says why", async () => {
+        authFetch.mockResolvedValueOnce(response(400, { message: "Only Translation challenges are checked on the server." }));
+        await expect(getAnswersCsv(7, 3)).resolves.toEqual({
+            ok: false, status: 400, message: "Only Translation challenges are checked on the server.",
+        });
+
+        authFetch.mockResolvedValueOnce({ ok: false, status: 404, json: async () => { throw new Error("empty"); } });
+        await expect(getAnswersCsv(7, 3)).resolves.toMatchObject({ ok: false, message: "That challenge or class no longer exists." });
+
+        authFetch.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+        await expect(getAnswersCsv(7, 3)).resolves.toMatchObject({ ok: false, message: expect.stringMatching(/Check your connection/) });
     });
 
     test("lists a class's challenges", async () => {
@@ -189,6 +257,20 @@ describe("API", () => {
             visible: true, items: saved.items,
         });
         expect(result.ok).toBe(true);
+    });
+
+    test("showing a challenge keeps its other accepted answers", async () => {
+        const saved = {
+            challengeId: 3, game: "TRANSLATION", title: "Week 3", instructions: "", maxAttempts: null,
+            visible: true, items: [{ prompt: "p", solution: "x++;", acceptedVariants: ["x += 1;"], difficulty: "easy" }],
+        };
+        authFetch
+            .mockResolvedValueOnce(response(200, saved))
+            .mockResolvedValueOnce(response(200, { ...saved, visible: false }));
+
+        await setVisibility(7, 3, false);
+
+        expect(JSON.parse(authFetch.mock.calls[1][1].body).items).toEqual(saved.items);
     });
 
     test("survives a network failure", async () => {
