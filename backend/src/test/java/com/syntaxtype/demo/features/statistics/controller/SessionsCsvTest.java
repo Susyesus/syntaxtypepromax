@@ -54,7 +54,7 @@ class SessionsCsvTest {
             + "Submitted At,Score,Accuracy (%),WPM,Correct,Errors,Total,Time (s),"
             + "Missed Bugs (Missing Terminator),Missed Bugs (Mismatched Delimiter),"
             + "Missed Bugs (Incorrect Keyword),Missed Bugs (Malformed Declaration),"
-            + "Missed Bugs (Wrong Operator),Missed Bugs (Other),Test Set,KPM,Time per Blank (ms),Tier";
+            + "Missed Bugs (Wrong Operator),Missed Bugs (Other),Test Set,KPM,Time per Blank (ms),Tier,Focus Losses";
 
     @Autowired
     private MockMvc mockMvc;
@@ -272,6 +272,25 @@ class SessionsCsvTest {
         assertThat(byMode.get("SYNTAX_SAVER PRE_TEST")).containsExactly("30", "2400", "");
         assertThat(byMode.get("SYNTAX_SAVER POST_TEST")).containsOnly("");
         assertThat(byMode.get("BUG_SMASHER PRACTICE")).containsOnly("");
+    }
+
+    @Test
+    @DisplayName("Focus Losses shows the count a session was saved with, and is empty where none was sent")
+    void focusLossesColumn() throws Exception {
+        User ana = student("csv-ana-", "Ana", "Cruz", "BSIT-2A");
+        Score lost = session(ana, "BUG_SMASHER", "PRE_TEST", DAY);
+        lost.setFocusLosses(4);
+        scoreRepository.save(lost);
+        Score kept = session(ana, "BUG_SMASHER", "PRACTICE", DAY.plusMinutes(1));
+        kept.setFocusLosses(0);
+        scoreRepository.save(kept);
+        session(ana, "SYNTAX_SAVER", "PRE_TEST", DAY.plusMinutes(2));
+
+        Map<String, String> byMode = rows(download("/api/analytics/sessions.csv")).stream()
+                .collect(Collectors.toMap(r -> r.get("Challenge Type") + " " + r.get("Mode"), r -> r.get("Focus Losses")));
+        assertThat(byMode).containsEntry("BUG_SMASHER PRE_TEST", "4")
+                .containsEntry("BUG_SMASHER PRACTICE", "0")
+                .containsEntry("SYNTAX_SAVER PRE_TEST", "");
     }
 
     @Test

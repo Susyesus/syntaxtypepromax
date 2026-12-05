@@ -264,6 +264,7 @@ class StudySessionRulesTest {
                 {"\"accuracy\": 80", "\"accuracy\": -1", "Accuracy must be from 0 to 100."},
                 {"\"score\": 120", "\"score\": -5", "The score can't be negative."},
                 {"\"wpm\": 0", "\"wpm\": -1", "WPM can't be negative."},
+                {"\"errorCount\": 2", "\"errorCount\": 2, \"focusLosses\": -1", "Focus losses can't be negative."},
         };
         for (String[] c : cases) {
             String body = session("PRE_TEST").replace(c[0], c[1]);
@@ -325,6 +326,19 @@ class StudySessionRulesTest {
                     assertThat(s.getModeType()).isNull();
                     assertThat(s.getSessionNo()).isNull();
                 });
+    }
+
+    @Test
+    @DisplayName("focus losses are stored as sent; none sent, or a negative count on a play without a mode, stores null")
+    void focusLossesAreStored() throws Exception {
+        send(student, "BUG_SMASHER", session("PRE_TEST").replace("\"errorCount\": 2", "\"errorCount\": 2, \"focusLosses\": 3"))
+                .andExpect(status().isOk());
+        send(student, "BUG_SMASHER", session("PRACTICE").replace("\"errorCount\": 2", "\"errorCount\": 2, \"focusLosses\": 0"))
+                .andExpect(status().isOk());
+        play(student, "BUG_SMASHER", "PRACTICE").andExpect(status().isOk());
+        send(student, "GRID", "{\"score\": 30, \"focusLosses\": -4}").andExpect(status().isOk());
+
+        assertThat(inSaveOrder()).extracting(Score::getFocusLosses).containsExactly(3, 0, null, null);
     }
 
     // ── Session numbers ──────────────────────────────────────────────────────

@@ -220,6 +220,8 @@ public class ScoreController {
             score.setTimePerBlankMs(figures != null ? figures.timePerBlankMs() : null);
         }
         score.setTier(SniperTiers.acceptedTier(categoryEnum.name(), modeType, request.getTier()));
+        Integer focusLosses = request.getFocusLosses();
+        score.setFocusLosses(focusLosses != null && focusLosses >= 0 ? focusLosses : null);
         score.setSubmittedAt(LocalDateTime.now());
         score.setUser(user);
         Score savedScore = scoreService.saveScore(score);

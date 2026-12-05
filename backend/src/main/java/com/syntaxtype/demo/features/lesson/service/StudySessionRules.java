@@ -134,6 +134,9 @@ public class StudySessionRules {
             throw badRequest("Correct plus errors must equal the total.");
         }
         if (seconds < 1) throw badRequest("A played session takes at least 1 second.");
+        if (r.getFocusLosses() != null && r.getFocusLosses() < 0) {
+            throw badRequest("Focus losses can't be negative.");
+        }
     }
 
     /**

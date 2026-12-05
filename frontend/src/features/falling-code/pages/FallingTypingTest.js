@@ -14,7 +14,9 @@ import { buildFixedTestSchedule, fallingTestSetId } from "../data/fallingTestSch
 import {
     bugCategoryOf, emptyBugMisses, MISSPELLING_CATEGORY, OTHER_BUG,
 } from "../data/bugCategories";
+import { eraseTyped, matchingWord, SWALLOWED_KEYS } from "../data/typedInput";
 import { useGameBanks } from "../../../shared/api/useGameBanks";
+import { useKeystrokeFocusGuard } from "../../../shared/hooks/useKeystrokeFocusGuard";
 import ModePickerCard from "../../../shared/assessment/ModePickerCard";
 import {
     MODE, GAME, MODE_META, canStartMode, recordAttempt, getHighLow, getRemark, nextStepMessage,
@@ -167,6 +169,9 @@ const FallingTypingTest = () => {
     const speedRef = useRef(1);
     const inputRef = useRef("");
     const hiddenInputRef = useRef(null);
+    // Times the typing input lost focus this round, sent with the score
+    // (SDD 10.3).
+    const focusLossesRef = useRef(0);
 
     // Focus the capture textarea WITHOUT scrolling. That textarea is 1x1,
     // opacity 0 and absolutely positioned, and a bare focus() scrolls it into
@@ -382,6 +387,7 @@ const FallingTypingTest = () => {
         livesRef.current = useL ? ml : Infinity;
         isPausedRef.current = false;
         inputRef.current = "";
+        focusLossesRef.current = 0;
         gameOverRef.current = false;
     };
 
@@ -457,6 +463,7 @@ const FallingTypingTest = () => {
             timeSpent: sessionSeconds(roundMs),
             testSet: testSetRef.current,                         // fixed Pre/Post set; null in Practice
             bugMisses: { ...bugMissesRef.current },             // missed bugs by error category
+            focusLosses: focusLossesRef.current,
         });
 
         setFinalStats(stats);
@@ -734,67 +741,39 @@ const FallingTypingTest = () => {
     };
 
     // ─── Input handling ───────────────────────────────────────────────────────
-    const handleInputChange = (e) => {
+    // Takes the new typed text, whether the textarea changed, a key arrived
+    // while focus was elsewhere, or Backspace erased. A longer text is one
+    // keystroke; a shorter one only re-aims the highlight.
+    const applyInput = (value) => {
         if (gameOverRef.current || isPausedRef.current) return;
-        const value = e.target.value;
         const prevLen = inputRef.current.length;
         inputRef.current = value;
         setCurrentInput(value);
 
-        // Track keystrokes (added chars).
-        if (value.length > prevLen) {
-            const newChar = value[value.length - 1];
-            totalCharsRef.current += 1;
-
-            // Find a falling word whose EXPECTED text starts with the current input.
-            // Sequenced lines are only matchable when it's their turn.
-            const match = fallingWordsRef.current.find((w) => {
-                const target = w.expected || w.text;
-                if (!target.startsWith(value)) return false;
-                if (w.groupId != null) {
-                    const nextOrder = sequenceProgressRef.current[w.groupId] ?? 0;
-                    if (w.seqOrder !== nextOrder) return false;
-                }
-                return true;
-            });
-            if (match) {
-                const target = match.expected || match.text;
-                const expectedChar = target[value.length - 1];
-                if (newChar === expectedChar) correctCharsRef.current += 1;
-                setActiveWordId(match.id);
-                if (value === target) {
-                    catchWord(match);
-                    inputRef.current = "";
-                    setCurrentInput("");
-                    setActiveWordId(null);
-                }
-            } else {
-                setActiveWordId(null);
-            }
-        } else if (value === "") {
+        const match = value ? matchingWord(fallingWordsRef.current, value, sequenceProgressRef.current) : undefined;
+        if (value.length <= prevLen) {
+            setActiveWordId(match?.id ?? null);
+            return;
+        }
+        totalCharsRef.current += 1;
+        if (!match) {
+            setActiveWordId(null);
+            return;
+        }
+        const target = match.expected || match.text;
+        if (value[value.length - 1] === target[value.length - 1]) correctCharsRef.current += 1;
+        setActiveWordId(match.id);
+        if (value === target) {
+            catchWord(match);
+            inputRef.current = "";
+            setCurrentInput("");
             setActiveWordId(null);
         }
     };
 
-    const handleKeyDown = (e) => {
-        if ((e.ctrlKey || e.metaKey || e.altKey) && e.key.length === 1) e.preventDefault();
-        if (e.key === "Tab") e.preventDefault();
-        if (e.key === "Escape") {
-            e.preventDefault();
-            setIsPaused((p) => {
-                const next = !p;
-                isPausedRef.current = next;
-                if (next) pauseStartRef.current = performance.now();
-                else if (pauseStartRef.current) {
-                    pausedAccumRef.current += performance.now() - pauseStartRef.current;
-                    pauseStartRef.current = 0;
-                }
-                return next;
-            });
-        }
-    };
+    const handleInputChange = (e) => applyInput(e.target.value);
 
-    const togglePause = () => {
+    const flipPause = () => {
         setIsPaused((p) => {
             const next = !p;
             isPausedRef.current = next;
@@ -805,6 +784,42 @@ const FallingTypingTest = () => {
             }
             return next;
         });
+    };
+
+    // Keys on the typing input, and, with `stray`, keys pressed while focus
+    // was somewhere else on the page, which the textarea never saw and which
+    // are typed here instead. Backspace is handled here rather than left to
+    // the browser (SDD 10.3), so it erases the same way wherever focus is.
+    const handleKeyDown = (e, stray = false) => {
+        const { key } = e;
+        if (key === "Escape") {
+            e.preventDefault();
+            flipPause();
+        } else if (key === "Backspace") {
+            e.preventDefault();
+            applyInput(eraseTyped(inputRef.current, e));
+        } else if (SWALLOWED_KEYS.has(key)) {
+            e.preventDefault();
+        } else if (key.length === 1 && (e.ctrlKey || e.metaKey || e.altKey)) {
+            e.preventDefault();
+        } else if (key.length === 1 && stray) {
+            e.preventDefault();
+            applyInput(inputRef.current + key);
+        }
+    };
+
+    useKeystrokeFocusGuard(hiddenInputRef, {
+        active: view === "playing" && !!selectedChallenge && !isPaused,
+        onFocusLoss: () => { focusLossesRef.current += 1; },
+        onStrayKey: (e) => handleKeyDown(e, true),
+    });
+
+    // A click in the round (the falling code, the typed-text box, the buttons)
+    // still clicks, but leaves focus on the typing input.
+    const keepTypingFocus = (e) => e.preventDefault();
+
+    const togglePause = () => {
+        flipPause();
         focusInput();
     };
 
@@ -1150,7 +1165,7 @@ const FallingTypingTest = () => {
 
     // ─── Render: playing view ────────────────────────────────────────────────
     const renderPlaying = () => (
-        <Stack spacing={3}>
+        <Stack spacing={3} onMouseDown={keepTypingFocus}>
             {/* Top stat bar */}
             <Box
                 sx={{

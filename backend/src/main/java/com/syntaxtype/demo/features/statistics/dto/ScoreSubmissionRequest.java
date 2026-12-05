@@ -94,6 +94,14 @@ public class ScoreSubmissionRequest {
     private Integer tier;
 
     /**
+     * How many times the typing input lost focus while the round was running,
+     * e.g. the student switched tabs or clicked outside the game (SRS 3.4
+     * Keystroke Capture). Optional; Falling Code sends it. Negative counts are
+     * refused for study sessions and stored as null otherwise.
+     */
+    private Integer focusLosses;
+
+    /**
      * Translation Terminal only: the round the server checked the answers for
      * (POST /api/translation/attempts). When present, the session's counts,
      * time, accuracy and test set come from that round's checked answers, not

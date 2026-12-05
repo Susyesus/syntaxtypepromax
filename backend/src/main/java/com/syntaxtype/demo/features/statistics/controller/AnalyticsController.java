@@ -369,7 +369,7 @@ public class AnalyticsController {
                 + "Missed Bugs (Missing Terminator),Missed Bugs (Mismatched Delimiter),"
                 + "Missed Bugs (Incorrect Keyword),Missed Bugs (Malformed Declaration),"
                 + "Missed Bugs (Wrong Operator),Missed Bugs (Other),Test Set,"
-                + "KPM,Time per Blank (ms),Tier\n");
+                + "KPM,Time per Blank (ms),Tier,Focus Losses\n");
 
         for (Score s : sessions) {
             User u = s.getUser();
@@ -396,7 +396,8 @@ public class AnalyticsController {
             csv.append(csv(s.getTestSet())).append(',');
             csv.append(s.getKpm() != null ? plain(s.getKpm()) : "").append(',');
             csv.append(blankIfNull(s.getTimePerBlankMs())).append(',');
-            csv.append(blankIfNull(s.getTier())).append('\n');
+            csv.append(blankIfNull(s.getTier())).append(',');
+            csv.append(blankIfNull(s.getFocusLosses())).append('\n');
         }
 
         return csvResponse(csv.toString(), "sessions.csv");

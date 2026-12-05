@@ -70,6 +70,11 @@ public class Score {
     // played (SRS T2.2). Null for every other session. See SniperTiers.
     private Integer tier;
 
+    // How many times the typing input lost focus while the round was running
+    // (SRS 3.4 Reliability, Keystroke Capture; SDD 10.3). Sent by Falling Code
+    // since December 2026; null for every other session and for older rows.
+    private Integer focusLosses;
+
     // The id the browser gave this submission, so a retried request saves the
     // session once. Not part of the score, so it never goes out in the JSON.
     @Column(length = 64)
@@ -223,6 +228,14 @@ public class Score {
 
     public void setTier(Integer tier) {
         this.tier = tier;
+    }
+
+    public Integer getFocusLosses() {
+        return focusLosses;
+    }
+
+    public void setFocusLosses(Integer focusLosses) {
+        this.focusLosses = focusLosses;
     }
 
     public String getSubmissionId() {
