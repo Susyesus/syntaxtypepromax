@@ -15,6 +15,8 @@ import {
     practiceBank as sniperPractice, testBank as sniperTest,
 } from "../../syntax-sniper/data/syntaxSniperDrills";
 import { fetchBuiltInBanks } from "../../translation-terminal/data/translationApi";
+import ContentItemFields from "../components/ContentItemFields";
+import { FORM, checkDraft, formFor, payloadObject } from "../data/contentItems";
 import {
     practiceBank as fallPractice, testBank as fallTest,
 } from "../../falling-code/data/fallingBanks";
@@ -26,9 +28,9 @@ import {
  * frontend bundle. Editing one meant a code change and a redeploy, so the
  * objective's "faculty CRUD, reflected in the UI" was not achievable at all.
  *
- * The shape-specific fields are edited as JSON. That is a deliberate trade: a
- * bespoke form per content type would be friendlier, but there are seven shapes
- * across three games and the shapes are still moving. The JSON is validated
+ * Bug Smasher's bugs and Translation Terminal's prompts have fields of their
+ * own (data/contentItems.js): a picker for the kind of bug, and a box for other
+ * accepted answers. The other shapes are edited as JSON, which is checked
  * before save, so a malformed edit is refused here rather than breaking a round
  * for a participant.
  */
@@ -102,7 +104,11 @@ export default function ContentManager() {
     const [rows, setRows] = useState([]);
     const [loading, setLoading] = useState(false);
     const [draft, setDraft] = useState(null);
+    const [errors, setErrors] = useState({});
     const [toast, setToast] = useState(null);
+
+    // Opening, switching or closing a draft drops the last save's errors.
+    const openDraft = (next) => { setDraft(next); setErrors({}); };
 
     const gameMeta = useMemo(() => GAMES.find((g) => g.value === game), [game]);
 
@@ -119,13 +125,13 @@ export default function ContentManager() {
 
     useEffect(() => { refresh(); }, [refresh]);
 
-    const startNew = () => setDraft({
+    const startNew = () => openDraft({
         ...EMPTY,
         game,
         itemType: gameMeta.types[0],
     });
 
-    const startEdit = (row) => setDraft({
+    const startEdit = (row) => openDraft({
         ...row,
         topic: row.topic ?? "",
         difficulty: row.difficulty ?? "",
@@ -133,19 +139,18 @@ export default function ContentManager() {
     });
 
     const save = async () => {
-        // Validate here so a malformed payload is refused at authoring time
+        // Checked here so a malformed item is refused at authoring time
         // rather than silently breaking a participant's round later.
-        try {
-            JSON.parse(draft.payload);
-        } catch {
-            setToast({ severity: "error", text: "Payload is not valid JSON." });
+        const { dto, errors: found } = checkDraft(draft);
+        if (found) {
+            setErrors(found);
+            setToast({ severity: "error", text: found.payload || "Check the highlighted fields." });
             return;
         }
         try {
-            const dto = { ...draft, topic: draft.topic || null, difficulty: draft.difficulty || null };
             if (draft.contentId) await updateContent(draft.contentId, dto);
             else await createContent(dto);
-            setDraft(null);
+            openDraft(null);
             setToast({ severity: "success", text: "Saved. Players pick it up on their next round." });
             refresh();
         } catch (e) {
@@ -177,6 +182,18 @@ export default function ContentManager() {
     };
 
     const active = rows.filter((r) => r.active);
+    const form = draft ? formFor(draft) : null;
+    // An edited field loses its error from the last save.
+    const clearErrors = (...fields) => setErrors((e) => {
+        const left = { ...e };
+        fields.forEach((f) => delete left[f]);
+        return left;
+    });
+    // A field set to undefined leaves the payload: JSON.stringify drops it.
+    const setPayload = (patch) => {
+        setDraft((d) => ({ ...d, payload: JSON.stringify({ ...payloadObject(d.payload), ...patch }) }));
+        clearErrors(...Object.keys(patch));
+    };
 
     return (
         <Box sx={{ p: { xs: 2, md: 4 }, maxWidth: 1100, mx: "auto" }}>
@@ -191,7 +208,7 @@ export default function ContentManager() {
                 <Stack direction={{ xs: "column", sm: "row" }} spacing={2} alignItems={{ sm: "center" }}>
                     <TextField
                         select label="Game" value={game} size="small" sx={{ minWidth: 260 }}
-                        onChange={(e) => { setDraft(null); setGame(e.target.value); }}
+                        onChange={(e) => { openDraft(null); setGame(e.target.value); }}
                     >
                         {GAMES.map((g) => <MenuItem key={g.value} value={g.value}>{g.label}</MenuItem>)}
                     </TextField>
@@ -227,22 +244,31 @@ export default function ContentManager() {
                                     </TextField>
                                     <TextField label="Reference id" size="small" value={draft.externalId}
                                         onChange={(e) => setDraft({ ...draft, externalId: e.target.value })} />
-                                    <TextField label="Topic / category" size="small" value={draft.topic}
-                                        onChange={(e) => setDraft({ ...draft, topic: e.target.value })} />
+                                    {form !== FORM.BUG && (
+                                        <TextField label="Topic" size="small" value={draft.topic}
+                                            onChange={(e) => setDraft({ ...draft, topic: e.target.value })} />
+                                    )}
                                     <TextField label="Difficulty" size="small" value={draft.difficulty}
                                         onChange={(e) => setDraft({ ...draft, difficulty: e.target.value })} />
                                 </Stack>
-                                <TextField
-                                    label="Content (JSON)" multiline minRows={6} value={draft.payload}
-                                    onChange={(e) => setDraft({ ...draft, payload: e.target.value })}
-                                    InputProps={{ sx: { fontFamily: "monospace", fontSize: 13 } }}
-                                    helperText={game === CONTENT_GAME.TRANSLATION
-                                        ? 'Prompt example: {"prompt":"Decrease lives by one.","solution":"lives--;","acceptedVariants":["--lives;","lives -= 1;"],"damage":10}. acceptedVariants is optional: other ways to write the same C that also count as right. Spacing never matters.'
-                                        : 'Prompt example: {"prompt":"Declare an int named n set to 0.","solution":"int n = 0;","damage":10}'}
-                                />
+                                {form === FORM.JSON ? (
+                                    <TextField
+                                        label="Content (JSON)" multiline minRows={6} value={draft.payload}
+                                        onChange={(e) => { setDraft({ ...draft, payload: e.target.value }); clearErrors("payload"); }}
+                                        InputProps={{ sx: { fontFamily: "monospace", fontSize: 13 } }}
+                                        error={!!errors.payload}
+                                        helperText={errors.payload
+                                            || "The item's fields as JSON, in the shape Import built-in content writes them."}
+                                    />
+                                ) : (
+                                    <ContentItemFields
+                                        form={form} draft={draft} payload={payloadObject(draft.payload)}
+                                        errors={errors} onPayload={setPayload}
+                                    />
+                                )}
                                 <Stack direction="row" spacing={1}>
                                     <Button variant="contained" onClick={save}>Save</Button>
-                                    <Button onClick={() => setDraft(null)}>Cancel</Button>
+                                    <Button onClick={() => openDraft(null)}>Cancel</Button>
                                 </Stack>
                             </Stack>
                         </CardContent>
@@ -273,8 +299,11 @@ export default function ContentManager() {
                                         {r.payload}
                                     </Typography>
                                     {!r.active && <Chip size="small" color="warning" label="removed" />}
-                                    <IconButton size="small" onClick={() => startEdit(r)}><EditIcon fontSize="small" /></IconButton>
-                                    <IconButton size="small" onClick={() => remove(r)} disabled={!r.active}>
+                                    <IconButton size="small" aria-label={`Edit ${r.externalId || `#${r.contentId}`}`} onClick={() => startEdit(r)}>
+                                        <EditIcon fontSize="small" />
+                                    </IconButton>
+                                    <IconButton size="small" aria-label={`Remove ${r.externalId || `#${r.contentId}`}`}
+                                        onClick={() => remove(r)} disabled={!r.active}>
                                         <DeleteOutlineIcon fontSize="small" />
                                     </IconButton>
                                 </Stack>

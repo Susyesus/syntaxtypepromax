@@ -44,6 +44,7 @@ import GroupsIcon from '@mui/icons-material/Groups';
 import GpsFixedIcon from '@mui/icons-material/GpsFixed';
 import TerminalIcon from '@mui/icons-material/Terminal';
 import AssignmentIcon from '@mui/icons-material/Assignment';
+import LibraryBooksIcon from '@mui/icons-material/LibraryBooks';
 import LockIcon from '@mui/icons-material/Lock';
 import Tooltip from '@mui/material/Tooltip';
 import { useThemeMode } from '../../shared/theme/ThemeContext';
@@ -114,6 +115,7 @@ const Navbar = () => {
                 title: 'Instructor',
                 items: [
                     { text: 'My Classes', link: '/teacher/classes', icon: <GroupsIcon /> },
+                    { text: 'Game Content', link: '/teacher/content', icon: <LibraryBooksIcon /> },
                     { text: 'Instructor Module', link: '/instructor', icon: <SchoolIcon /> },
                     { text: 'Create Lesson', link: '/lesson', icon: <EditNoteIcon /> },
                 ],

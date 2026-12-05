@@ -17,6 +17,16 @@ export const BUG_CATEGORIES = Object.freeze([
 export const OTHER_BUG = "other";
 export const MISSPELLING_CATEGORY = "incorrect-keyword";
 
+// How the authoring screens name each category, with a bug from the banks.
+export const BUG_CATEGORY_LABELS = Object.freeze({
+    "missing-terminator": "Missing terminator, e.g. int age = 15",
+    "mismatched-delimiter": "Mismatched delimiter, e.g. if (age >= 18 {",
+    "incorrect-keyword": "Incorrect keyword, e.g. whil (n > 0)",
+    "malformed-declaration": "Malformed declaration, e.g. int x 5;",
+    "wrong-operator": "Wrong operator, e.g. if (x = 10)",
+    [OTHER_BUG]: "Other",
+});
+
 export const normalizeBugCategory = (raw) => {
     if (typeof raw !== "string") return OTHER_BUG;
     const tag = raw.trim().toLowerCase().replace(/[\s_]+/g, "-");
