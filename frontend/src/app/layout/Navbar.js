@@ -24,6 +24,7 @@ import {
 import MenuIcon from '@mui/icons-material/Menu';
 import CloseIcon from '@mui/icons-material/Close';
 import LogoutIcon from '@mui/icons-material/Logout';
+import LockResetIcon from '@mui/icons-material/LockReset';
 import LoginIcon from '@mui/icons-material/Login';
 import AccountCircleIcon from '@mui/icons-material/AccountCircle';
 import AppRegistrationIcon from '@mui/icons-material/AppRegistration';
@@ -39,12 +40,14 @@ import GridViewIcon from '@mui/icons-material/GridView';
 import EmojiEventsIcon from '@mui/icons-material/EmojiEvents';
 import SchoolIcon from '@mui/icons-material/School';
 import EditNoteIcon from '@mui/icons-material/EditNote';
-import BoltIcon from '@mui/icons-material/Bolt';
 import GroupsIcon from '@mui/icons-material/Groups';
 import GpsFixedIcon from '@mui/icons-material/GpsFixed';
 import TerminalIcon from '@mui/icons-material/Terminal';
+import AssignmentIcon from '@mui/icons-material/Assignment';
+import LockIcon from '@mui/icons-material/Lock';
 import Tooltip from '@mui/material/Tooltip';
 import { useThemeMode } from '../../shared/theme/ThemeContext';
+import { isGameLocked } from '../../shared/games/gameLocks';
 
 const Navbar = () => {
     const navigate = useNavigate();
@@ -75,9 +78,10 @@ const Navbar = () => {
         {
             title: 'Games',
             items: [
-                { text: 'Typing Test', link: '/typingtest', icon: <KeyboardIcon /> },
                 { text: 'Syntax Sniper', link: '/syntax-sniper', icon: <GpsFixedIcon /> },
                 { text: 'Translation Terminal', link: '/translation-terminal', icon: <TerminalIcon /> },
+                { text: 'Falling Code', link: '/fallingtypingtest', icon: <CloudDownloadIcon /> },
+                { text: 'Typing Test', link: '/typingtest', icon: <KeyboardIcon /> },
                 { text: 'Galaxy Mode', link: '/galaxy-new', icon: <RocketLaunchIcon /> },
                 { text: 'Bookworm', link: '/bookworm', icon: <MenuBookIcon /> },
                 { text: 'Quiz', link: '/quiz', icon: <ExtensionIcon /> },
@@ -101,6 +105,7 @@ const Navbar = () => {
                 title: 'My Classes',
                 items: [
                     { text: 'Join a Class', link: '/classes/join', icon: <SchoolIcon /> },
+                    { text: 'Class Challenges', link: '/class-challenges', icon: <AssignmentIcon /> },
                 ],
             }]
             : []),
@@ -111,7 +116,6 @@ const Navbar = () => {
                     { text: 'My Classes', link: '/teacher/classes', icon: <GroupsIcon /> },
                     { text: 'Instructor Module', link: '/instructor', icon: <SchoolIcon /> },
                     { text: 'Create Lesson', link: '/lesson', icon: <EditNoteIcon /> },
-                    { text: 'Challenges', link: '/challenges', icon: <BoltIcon /> },
                 ],
             }]
             : []),
@@ -185,12 +189,14 @@ const Navbar = () => {
                             {section.items.map((item) => (
                                 <ListItem key={item.link} disablePadding sx={{ px: 1 }}>
                                     <ListItemButton
+                                        disabled={isGameLocked(item.link)}
                                         onClick={() => handleNavigation(item.link)}
                                         sx={{
                                             borderRadius: 1.5,
                                             py: 1,
                                             px: 1.5,
                                             transition: 'all 150ms',
+                                            '&.Mui-disabled': { opacity: 0.55 },
                                             '&:hover': {
                                                 bgcolor: 'rgba(200,69,109,0.12)',
                                                 transform: 'translateX(4px)',
@@ -218,6 +224,7 @@ const Navbar = () => {
                                                 },
                                             }}
                                         />
+                                        {isGameLocked(item.link) && <LockIcon titleAccess="Locked" fontSize="small" sx={{ color: 'text.secondary' }} />}
                                     </ListItemButton>
                                 </ListItem>
                             ))}
@@ -236,6 +243,17 @@ const Navbar = () => {
                     borderColor: theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)',
                 }}
             >
+                <Button
+                    fullWidth
+                    color="inherit"
+                    component={Link}
+                    to="/account/password"
+                    startIcon={<LockResetIcon />}
+                    onClick={() => setSidebarOpen(false)}
+                    sx={{ mb: 1, textTransform: 'none', color: 'text.secondary' }}
+                >
+                    Change password
+                </Button>
                 <Button
                     fullWidth
                     variant="outlined"

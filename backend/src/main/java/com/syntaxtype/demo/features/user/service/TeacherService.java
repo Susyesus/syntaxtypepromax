@@ -1,5 +1,6 @@
 package com.syntaxtype.demo.features.user.service;
 
+import com.syntaxtype.demo.core.enums.Role;
 import com.syntaxtype.demo.features.user.dto.UserDTO;
 import com.syntaxtype.demo.features.user.dto.TeacherDTO;
 import com.syntaxtype.demo.features.user.entity.Teacher;
@@ -8,6 +9,7 @@ import com.syntaxtype.demo.features.user.repository.TeacherRepository;
 import lombok.RequiredArgsConstructor;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Optional;
@@ -63,8 +65,25 @@ public class TeacherService {
                 .map(this::convertToDTO);
     }
 
+    /**
+     * Saves the details form. Creating a teacher account already creates an
+     * empty profile row ({@link UserService#getOrCreateTeacherProfile}), so this
+     * fills that row in. Inserting a second one fails, because the row's key is
+     * the user id.
+     */
+    @Transactional
     public TeacherDTO save(TeacherDTO teacherDTO, User user) {
-        Teacher teacher = convertFromDTO(teacherDTO, user);
+        ProfileFields.requireRole(user, Role.TEACHER);
+        String firstName = ProfileFields.required(teacherDTO.getFirstName(), "First name");
+        String lastName = ProfileFields.required(teacherDTO.getLastName(), "Last name");
+        String institution = ProfileFields.required(teacherDTO.getInstitution(), "Institution");
+        String subject = ProfileFields.required(teacherDTO.getSubject(), "Subject");
+
+        Teacher teacher = userService.getOrCreateTeacherProfile(user);
+        teacher.setFirstName(firstName);
+        teacher.setLastName(lastName);
+        teacher.setInstitution(institution);
+        teacher.setSubject(subject);
         return convertToDTO(teacherRepository.save(teacher));
     }
 
@@ -134,17 +153,5 @@ public class TeacherService {
                 .institution(teacher.getInstitution())
                 .subject(teacher.getSubject())
                 .build();
-    }
-
-    public Teacher convertFromDTO(TeacherDTO teacherDTO, User user) {
-        if (teacherDTO == null) return null;
-        Teacher teacher = new Teacher();
-        teacher.setTeacherId(teacherDTO.getTeacherId());
-        teacher.setUser(user);
-        teacher.setFirstName(teacherDTO.getFirstName());
-        teacher.setLastName(teacherDTO.getLastName());
-        teacher.setInstitution(teacherDTO.getInstitution());
-        teacher.setSubject(teacherDTO.getSubject());
-        return teacher;
     }
 }

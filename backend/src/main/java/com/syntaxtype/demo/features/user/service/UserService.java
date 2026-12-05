@@ -165,39 +165,6 @@ public class UserService {
         return null;
     }
 
-    public UserDTO updatePassword(Long userId, String newPassword) {
-        Optional<User> userOpt = userRepository.findByUserId(userId);
-        if (userOpt.isPresent()) {
-            User user = userOpt.get();
-            user.setPassword(passwordEncoder.encode(newPassword));
-            return convertToDTO(userRepository.save(user));
-        }
-        return null;
-    }
-
-    @org.springframework.transaction.annotation.Transactional
-    public void deleteById(Long id) {
-        // Fetch the user to check their role and ensure they exist
-        User user = userRepository.findById(id)
-                .orElseThrow(() -> new NoSuchElementException("User not found with ID: " + id));
-
-        // Based on the user's role, delete the associated profile first
-        // This assumes Student and Teacher entities use the User's ID as their own ID via @MapsId
-        if (user.getUserRole() == Role.STUDENT) {
-            if (studentRepository.existsById(id)) {
-                studentRepository.deleteById(id);
-            }
-        } else if (user.getUserRole() == Role.TEACHER) {
-            if (teacherRepository.existsById(id)) {
-                teacherRepository.deleteById(id);
-            }
-        }
-        // Other roles like ADMIN or generic USER might not have these specific profiles,
-        // so no specific profile deletion is needed for them here.
-
-        userRepository.deleteById(id); // Finally, delete the user
-    }
-
     public boolean existsByUsername(String username) {
         return userRepository.existsByUsername(username);
     }
@@ -230,6 +197,13 @@ public class UserService {
             throw new IllegalStateException("Account setup has already been completed or is not required for this user.");
         }
 
+        // Setup is where a teacher leaves the temporary password behind, so it takes a
+        // new one under Change password's rules. Otherwise it could clear the flag and
+        // keep a password the admin, or whoever reset it, still knows.
+        String newPassword = updateRequest.getPassword();
+        NewPasswordRules.check(newPassword);
+        NewPasswordRules.checkDifferent(newPassword, userToUpdate.getPassword(), passwordEncoder);
+
         // Update username if provided and different
         if (updateRequest.getUsername() != null && !updateRequest.getUsername().isEmpty() && !updateRequest.getUsername().equals(userToUpdate.getUsername())) {
             if (userRepository.existsByUsername(updateRequest.getUsername())) {
@@ -238,16 +212,14 @@ public class UserService {
             userToUpdate.setUsername(updateRequest.getUsername());
         }
 
-        // Update password if provided
-        if (updateRequest.getPassword() != null && !updateRequest.getPassword().isEmpty()) {
-            userToUpdate.setPassword(passwordEncoder.encode(updateRequest.getPassword()));
-        }
-
+        userToUpdate.setPassword(passwordEncoder.encode(newPassword));
         userToUpdate.setTempPassword(false);
+        // Like Change password, this ends every older session; the token below has the new version.
+        userToUpdate.setPasswordVersion(userToUpdate.getPasswordVersion() + 1);
         User savedUser = userRepository.save(userToUpdate);
 
         // Generate a new token with updated claims (isTempPassword = false)
-        String newToken = jwtUtil.generateToken(savedUser.getUsername(), savedUser.getUserRole().toString(), savedUser.getUserId(), savedUser.isTempPassword());
+        String newToken = jwtUtil.generateToken(savedUser);
         return new AccountSetupResponse(newToken, convertToDTO(savedUser));
     }
 

@@ -1,6 +1,7 @@
 // src/components/AdminManageUsers.js
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
+import { API_BASE } from '../../../shared/api/client';
 import { getAuthToken } from '../../../shared/auth/AuthUtils';
 
 // Material-UI Imports
@@ -26,11 +27,67 @@ import {
     Paper,
     TableSortLabel,
     IconButton,
-    Collapse // Import Collapse
+    Collapse, // Import Collapse
+    Tooltip
 } from '@mui/material';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
 import { visuallyHidden } from '@mui/utils';
+import { accountLabel, deleteFailureMessage } from '../data/accountDeletion';
+import { canEditProfile } from '../data/accountProfile';
+import { adminCanReset } from '../../account/data/passwordReset';
+import AccountDetailsDialog from '../components/AccountDetailsDialog';
+import EditProfileDialog from '../components/EditProfileDialog';
+import ResetPasswordDialog from '../../account/components/ResetPasswordDialog';
+
+// Only a disabled row action needs a tooltip, to say why. A disabled button
+// gets no mouse events, so the tooltip hangs on a wrapper.
+const RowButton = ({ disabledReason, children, ...buttonProps }) => {
+    const button = (
+        <Button
+            variant="outlined"
+            size="small"
+            disabled={Boolean(disabledReason)}
+            sx={{ textTransform: 'none', borderRadius: '0.375rem', mr: 1, mb: { xs: 1, sm: 0 } }}
+            {...buttonProps}
+        >
+            {children}
+        </Button>
+    );
+    if (!disabledReason) return button;
+    return (
+        <Tooltip title={disabledReason}>
+            <span>{button}</span>
+        </Tooltip>
+    );
+};
+
+const EditProfileButton = ({ user, onEdit }) => (
+    <RowButton
+        color="primary"
+        onClick={() => onEdit(user)}
+        disabledReason={canEditProfile(user.userRole) ? null : 'Only student and teacher accounts have a profile to edit.'}
+    >
+        Edit
+    </RowButton>
+);
+
+const ResetPasswordButton = ({ user, onReset }) => (
+    <RowButton
+        color="warning"
+        onClick={() => onReset(user)}
+        disabledReason={adminCanReset(user) ? null : "An admin's password can't be reset here."}
+    >
+        Reset password
+    </RowButton>
+);
+
+// What the reset dialog shows. Only the Students and Teachers tabs have names.
+const resetTargetOf = (user) => ({
+    userId: user.userId,
+    username: user.username,
+    name: [user.firstName, user.lastName].filter(Boolean).join(' ').trim(),
+});
 
 const AdminManageUsers = () => {
     const [activeTab, setActiveTab] = useState('USERS'); // 'STUDENT', 'TEACHER', or 'USERS'
@@ -39,6 +96,12 @@ const AdminManageUsers = () => {
     const [error, setError] = useState(null);
     const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
     const [userToDelete, setUserToDelete] = useState(null);
+    const [deleting, setDeleting] = useState(false);
+    const [deleteError, setDeleteError] = useState(null);
+    const [viewing, setViewing] = useState(null);
+    const [editing, setEditing] = useState(null);
+    const [resetting, setResetting] = useState(null);
+    const [notice, setNotice] = useState(null);
     const [createTeacherOpen, setCreateTeacherOpen] = useState(false);
     const [newTeacherUsername, setNewTeacherUsername] = useState('');
     const [newTeacherEmail, setNewTeacherEmail] = useState('');
@@ -68,7 +131,7 @@ const AdminManageUsers = () => {
         try {
             let responseData;
             if (activeTab === 'STUDENT') {
-                const response = await axios.get(`/api/students`, {
+                const response = await axios.get(`${API_BASE}/api/students`, {
                     headers: {
                         Authorization: `Bearer ${token}`
                     }
@@ -87,11 +150,11 @@ const AdminManageUsers = () => {
                     username: studentProfile.user?.username,
                     email: studentProfile.user?.email,
                     userRole: studentProfile.user?.userRole,
-                    isTempPassword: studentProfile.user?.isTempPassword,
+                    isTempPassword: studentProfile.user?.tempPassword,
                     createdAt: studentProfile.user?.createdAt
                 }));
             } else if (activeTab === 'TEACHER') {
-                const response = await axios.get(`/api/teachers`, {
+                const response = await axios.get(`${API_BASE}/api/teachers`, {
                     headers: {
                         Authorization: `Bearer ${token}`
                     }
@@ -107,11 +170,11 @@ const AdminManageUsers = () => {
                     username: teacherProfile.user?.username,
                     email: teacherProfile.user?.email,
                     userRole: teacherProfile.user?.userRole,
-                    isTempPassword: teacherProfile.user?.isTempPassword,
+                    isTempPassword: teacherProfile.user?.tempPassword,
                     createdAt: teacherProfile.user?.createdAt
                 }));
             } else if (activeTab === 'USERS') {
-                const response = await axios.get(`/api/users`, { // Endpoint to fetch all users
+                const response = await axios.get(`${API_BASE}/api/users`, { // Endpoint to fetch all users
                     headers: {
                         Authorization: `Bearer ${token}`
                     }
@@ -123,7 +186,7 @@ const AdminManageUsers = () => {
                     username: user.username,
                     email: user.email,
                     userRole: user.userRole,
-                    isTempPassword: user.isTempPassword,
+                    isTempPassword: user.tempPassword,
                     createdAt: user.createdAt
                 }));
             }
@@ -143,6 +206,7 @@ const AdminManageUsers = () => {
         // Reset orderBy when tab changes to a default for that tab
         setOrderBy(activeTab === 'USERS' ? 'userId' : 'id');
         setOrder('asc');
+        setNotice(null);
     }, [activeTab]);
 
     useEffect(() => {
@@ -175,11 +239,11 @@ const AdminManageUsers = () => {
                 try {
                     let profileEndpoint = '';
                     if (userRole === 'STUDENT') {
-                        profileEndpoint = `/api/students/user/${userId}`;
+                        profileEndpoint = `${API_BASE}/api/students/user/${userId}`;
                     } else if (userRole === 'TEACHER') {
-                        profileEndpoint = `/api/teachers/user/${userId}`;
+                        profileEndpoint = `${API_BASE}/api/teachers/user/${userId}`;
                     } else if (userRole === 'ADMIN') {
-                        profileEndpoint = `/api/admins/user/${userId}`; // Assumes this endpoint exists
+                        profileEndpoint = `${API_BASE}/api/admins/user/${userId}`;
                     }
 
                     if (profileEndpoint) {
@@ -269,55 +333,51 @@ const AdminManageUsers = () => {
 
     const handleDeleteClick = (user) => {
         setUserToDelete(user);
+        setDeleteError(null);
         setDeleteConfirmOpen(true);
     };
 
     const handleCloseDeleteConfirm = () => {
+        if (deleting) return;
         setDeleteConfirmOpen(false);
         setUserToDelete(null);
+        setDeleteError(null);
     };
 
     const confirmDelete = async () => {
         if (!userToDelete) return;
 
-        setLoading(true);
-        setError(null);
+        setDeleting(true);
+        setDeleteError(null);
         const token = getAuthToken();
 
         try {
-            // Delete the associated User entity, which should cascade to Student/Teacher
-            const deleteEndpoint = `/api/users/${userToDelete.userId}`;
-
-            await axios.delete(deleteEndpoint, {
+            await axios.delete(`${API_BASE}/api/users/${userToDelete.userId}`, {
                 headers: {
                     Authorization: `Bearer ${token}`
                 }
             });
-
-            handleCloseDeleteConfirm();
+            setDeleteConfirmOpen(false);
+            setUserToDelete(null);
             await fetchUsersByRole();
-
         } catch (err) {
             console.error(`Failed to delete user:`, err);
-            setError(`Failed to delete user. Please try again.`);
-            if (err.response && err.response.status === 403) {
-                setError("You do not have permission to perform this action.");
-            }
+            setDeleteError(deleteFailureMessage(err));
         } finally {
-            setLoading(false);
+            setDeleting(false);
         }
     };
 
-    const handleViewClick = (user) => {
-        alert(`Viewing details for ${user.type} ID: ${user.id}\nUser ID: ${user.userId}\nFirst Name: ${user.firstName}\nLast Name: ${user.lastName}\nMore details in console.`);
-        console.log("View User Details:", user);
-        // Implement navigation or modal for viewing here
+    const handleProfileSaved = (account) => {
+        setEditing(null);
+        setNotice(`Saved the profile for ${account.username}.`);
+        fetchUsersByRole();
     };
 
-    const handleEditClick = (user) => {
-        alert(`Editing details for ${user.type} ID: ${user.id}\nUser ID: ${user.userId}\nFirst Name: ${user.firstName}\nLast Name: ${user.lastName}\nMore details in console.`);
-        console.log("Edit User Details:", user);
-        // Implement navigation or modal for editing here
+    // The reset leaves the account on a temporary password; updated in place
+    // rather than reloaded, so the table doesn't flash behind the dialog.
+    const handlePasswordReset = ({ userId }) => {
+        setUsers((list) => list.map((u) => (u.userId === userId ? { ...u, isTempPassword: true } : u)));
     };
 
     // --- Create Teacher Functions ---
@@ -356,7 +416,7 @@ const AdminManageUsers = () => {
         const token = getAuthToken();
 
         try {
-            const response = await axios.post('/api/auth/register/teacher', {
+            await axios.post(`${API_BASE}/api/auth/register/teacher`, {
                 username: newTeacherUsername,
                 email: newTeacherEmail,
                 password: newTeacherPassword
@@ -447,7 +507,7 @@ const AdminManageUsers = () => {
                             sx={getTabButtonStyle('USERS')}
                             disabled={activeTab === 'USERS'}
                         >
-+                            All Users
+                            All Users
                         </Button>
                     </Box>
                     <Button
@@ -463,6 +523,7 @@ const AdminManageUsers = () => {
 
                 {loading && <CircularProgress sx={{ my: 4 }} />}
                 {error && <Alert severity="error" sx={{ width: '100%', mb: 2 }}>{error}</Alert>}
+                {notice && <Alert severity="success" onClose={() => setNotice(null)} sx={{ width: '100%', mb: 2 }}>{notice}</Alert>}
 
                 {!loading && !error && users.length > 0 && (
                     <Box sx={{ overflowX: 'auto', width: '100%' }}>
@@ -475,7 +536,7 @@ const AdminManageUsers = () => {
                             <Table aria-label="collapsible table">
                                 <TableHead sx={{ backgroundColor: '#e5e7eb' }}>
                                     <TableRow>
-                                        <TableCell /> {/* For expand/collapse icon */}
+                                        <TableCell />{/* For expand/collapse icon */}
                                         <TableCell sx={{ color: '#374151', fontWeight: 'bold' }}>
                                             {activeTab === 'STUDENT' ? 'Student ID' :
                                              activeTab === 'TEACHER' ? 'Teacher ID' : 'User ID'}
@@ -558,20 +619,13 @@ const AdminManageUsers = () => {
                                                     variant="outlined"
                                                     color="info"
                                                     size="small"
-                                                    onClick={() => handleViewClick(user)}
+                                                    onClick={() => setViewing(user)}
                                                     sx={{ textTransform: 'none', borderRadius: '0.375rem', mr: 1, mb: { xs: 1, sm: 0 } }}
                                                 >
                                                     View
                                                 </Button>
-                                                <Button
-                                                    variant="outlined"
-                                                    color="primary"
-                                                    size="small"
-                                                    onClick={() => handleEditClick(user)}
-                                                    sx={{ textTransform: 'none', borderRadius: '0.375rem', mr: 1, mb: { xs: 1, sm: 0 } }}
-                                                >
-                                                    Edit
-                                                </Button>
+                                                <EditProfileButton user={user} onEdit={setEditing} />
+                                                <ResetPasswordButton user={user} onReset={(u) => setResetting(resetTargetOf(u))} />
                                                 <Button
                                                     variant="outlined"
                                                     color="error"
@@ -587,7 +641,7 @@ const AdminManageUsers = () => {
                                             <TableCell 
                                                 style={{ paddingBottom: 0, paddingTop: 0 }} 
                                                 colSpan={ activeTab === 'STUDENT' ? 10 
-                                                        : activeTab === 'TEACHER' ? 6 
+                                                        : activeTab === 'TEACHER' ? 7
                                                         : 8 /* USER tab has 8 columns including icon */
                                                 }
                                             >
@@ -640,6 +694,10 @@ const AdminManageUsers = () => {
                 )}
             </Box>
 
+            <AccountDetailsDialog account={viewing} onClose={() => setViewing(null)} />
+            <EditProfileDialog account={editing} onClose={() => setEditing(null)} onSaved={handleProfileSaved} />
+            <ResetPasswordDialog account={resetting} onClose={() => setResetting(null)} onReset={handlePasswordReset} />
+
             {/* Delete Confirmation Dialog */}
             <Dialog
                 open={deleteConfirmOpen}
@@ -649,16 +707,17 @@ const AdminManageUsers = () => {
             >
                 <DialogTitle id="alert-dialog-title">{"Confirm Deletion"}</DialogTitle>
                 <DialogContent>
+                    {deleteError && <Alert severity="error" sx={{ mb: 2 }}>{deleteError}</Alert>}
                     <DialogContentText id="alert-dialog-description">
-                        Are you sure you want to delete the user "{userToDelete?.firstName} {userToDelete?.lastName}"? This action cannot be undone.
+                        Are you sure you want to delete the account "{accountLabel(userToDelete)}"? This action cannot be undone.
                     </DialogContentText>
                 </DialogContent>
                 <DialogActions>
-                    <Button onClick={handleCloseDeleteConfirm} color="primary" sx={{ textTransform: 'none' }}>
+                    <Button onClick={handleCloseDeleteConfirm} color="primary" disabled={deleting} sx={{ textTransform: 'none' }}>
                         Cancel
                     </Button>
-                    <Button onClick={confirmDelete} color="error" autoFocus sx={{ textTransform: 'none' }}>
-                        Delete
+                    <Button onClick={confirmDelete} color="error" autoFocus disabled={deleting} sx={{ textTransform: 'none' }}>
+                        {deleting ? 'Deleting…' : 'Delete'}
                     </Button>
                 </DialogActions>
             </Dialog>

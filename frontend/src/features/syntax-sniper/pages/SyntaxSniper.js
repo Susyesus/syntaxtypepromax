@@ -9,39 +9,31 @@ import RestartAltIcon from "@mui/icons-material/RestartAlt";
 import EmojiEventsIcon from "@mui/icons-material/EmojiEvents";
 import TrendingUpIcon from "@mui/icons-material/TrendingUp";
 import { practiceBank, testBank } from "../data/syntaxSniperDrills";
+import {
+    buildSniperSession, sniperTestSetId, PRACTICE_SESSION_LENGTH,
+} from "../data/sniperSession";
+import { isTestMode } from "../../../shared/assessment/testSets";
+import { sessionCounts, sessionSeconds } from "../../../shared/assessment/sessionCounts";
+import { useGameBanks } from "../../../shared/api/useGameBanks";
 import ModePickerCard from "../../../shared/assessment/ModePickerCard";
 import {
-    MODE, GAME, MODE_META, canStartMode, recordAttempt, getHighLow, getRemark,
+    MODE, GAME, MODE_META, canStartMode, recordAttempt, getHighLow, getRemark, nextStepMessage,
 } from "../../../shared/assessment/modes";
 import { useScoreSubmission } from "../../../shared/hooks/useScoreSubmission";
+import { sessionFigures, tokenCategory, tokenMissTotals } from "../data/sniperMetrics";
+import { useSniperTier } from "../hooks/useSniperTier";
 
 /**
  * Syntax Sniper — fill-in-the-blank speedrun.
  *
  * Flow: mode picker → shuffled session of drills → results screen.
- * Mode determines (a) which drill bank we pull from, (b) whether attempts are
- * limited, and (c) the remarks tier shown at the end. The deck is shuffled per
- * session so question order is non-deterministic and difficulty is mixed.
+ * Mode determines (a) which drills are played (see sniperSession.js: Practice
+ * plays 6 at the student's tier, Pre/Post-Test play the same fixed set for
+ * everyone), (b) whether attempts are limited, and (c) the remarks tier shown
+ * at the end.
  */
 
 const PER_DRILL_SECONDS = 25;
-const SESSION_LENGTH = 6; // drills per session — keeps a Pre/Post run digestible
-
-// Fisher-Yates — returns a shuffled copy.
-const shuffled = (arr) => {
-    const out = arr.slice();
-    for (let i = out.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [out[i], out[j]] = [out[j], out[i]];
-    }
-    return out;
-};
-
-const buildSession = (mode) => {
-    const bank = mode === MODE.PRACTICE ? practiceBank : testBank;
-    const deck = shuffled(bank).slice(0, Math.min(SESSION_LENGTH, bank.length));
-    return deck;
-};
 
 function buildSegments(drill) {
     const segs = [];
@@ -65,7 +57,8 @@ export default function SyntaxSniper() {
     const isDark = theme.palette.mode === "dark";
     const navigate = useNavigate();
 
-    const { submitScore, submitSuccess, submitMessage, snackbarOpen, setSnackbarOpen } = useScoreSubmission();
+    const { submitScore, submitSeverity, submitMessage, snackbarOpen, setSnackbarOpen } = useScoreSubmission();
+    const sniperTier = useSniperTier();
 
     const [view, setView] = useState("mode"); // mode | playing | done
     const [mode, setMode] = useState(null);
@@ -78,9 +71,23 @@ export default function SyntaxSniper() {
     const [misses, setMisses] = useState(0);
     const [completedDrills, setCompletedDrills] = useState(0);
     const [shake, setShake] = useState(false);
+    // The session's figures (sniperMetrics.js), set when it ends, for the results screen.
+    const [results, setResults] = useState(null);
+    // The tier a Practice round plays (SRS T2.2); null in the Pre-Test and Post-Test.
+    const [roundTier, setRoundTier] = useState(null);
+    // The tier this round's save moved the student up to, if it did.
+    const [promotedTo, setPromotedTo] = useState(null);
 
     const drill = session[drillIdx];
     const segments = useMemo(() => (drill ? buildSegments(drill) : []), [drill]);
+
+    // Faculty-authored drills when the database holds a full bank, the built-in
+    // bank otherwise (Objective 4.2). Returns the built-in bank synchronously on
+    // first render, so a session started before the fetch resolves is still a
+    // real one rather than an empty deck recorded as a score.
+    const banks = useGameBanks("SNIPER", "DRILL", practiceBank, testBank, PRACTICE_SESSION_LENGTH);
+    // Label of the fixed set a Pre/Post-Test round played; null in Practice.
+    const testSetRef = useRef(null);
 
     const activeRef = useRef(active);
     const filledRef = useRef(filled);
@@ -95,26 +102,58 @@ export default function SyntaxSniper() {
     useEffect(() => { sessionRef.current = session; }, [session]);
     useEffect(() => { timeLeftRef.current = timeLeft; }, [timeLeft]);
 
-    // These four are read inside finalise which is captured in a stale closure
+    // These three are read inside finalise which is captured in a stale closure
     // (keyboard handler has [] deps). Without refs, finalise always sees the
     // initial values: mode=null (skips recordAttempt), score=0, etc.
     const modeRef = useRef(mode);
     const scoreRef = useRef(score);
     const completedDrillsRef = useRef(completedDrills);
-    const missesRef = useRef(misses);
+
+    // Per-drill log for Objective 2.3. Kept in refs, not state, for the same
+    // reason as the three above: advanceDrill and finalise are reached from the
+    // keyboard handler's stale closure, and a state value read there would be
+    // the initial one — which would silently log an empty session.
+    const drillLogRef = useRef([]);
+    const drillStartRef = useRef(0);
+    const drillMissesRef = useRef(0);
+    // Right keys on the current drill, and wrong keys by the token the blank
+    // expected (SDD 3.1.3), counted in the handler like keysRef below.
+    const drillHitsRef = useRef(0);
+    const drillTokenMissesRef = useRef({});
+    const roundTierRef = useRef(roundTier);
+    // Counts rounds, so a save that answers after the next round started
+    // can't show its promotion on that round.
+    const roundNoRef = useRef(0);
+    // Right and wrong keystrokes this session (SDD 3.1.7). Counted in the
+    // handler itself: the last right key ends the session in the same event,
+    // before a state update or a ref-syncing effect could catch up.
+    const keysRef = useRef({ right: 0, wrong: 0 });
     useEffect(() => { modeRef.current = mode; }, [mode]);
     useEffect(() => { scoreRef.current = score; }, [score]);
     useEffect(() => { completedDrillsRef.current = completedDrills; }, [completedDrills]);
-    useEffect(() => { missesRef.current = misses; }, [misses]);
+    useEffect(() => { roundTierRef.current = roundTier; }, [roundTier]);
+
+    const startSession = (m) => {
+        const tier = m === MODE.PRACTICE ? sniperTier.progress.tier : null;
+        const deck = buildSniperSession(m, banks, { tier: tier ?? undefined });
+        testSetRef.current = isTestMode(m) ? sniperTestSetId(deck) : null;
+        roundTierRef.current = tier;
+        setRoundTier(tier);
+        setPromotedTo(null);
+        roundNoRef.current += 1;
+        return deck;
+    };
 
     const onPickMode = (m) => {
         if (!canStartMode(GAME.SNIPER, m)) return;
         setMode(m);
-        const deck = buildSession(m);
+        const deck = startSession(m);
         setSession(deck);
         setScore(0);
         setMisses(0);
         setCompletedDrills(0);
+        drillLogRef.current = [];
+        keysRef.current = { right: 0, wrong: 0 };
         startDrillIn(deck, 0);
     };
 
@@ -129,15 +168,25 @@ export default function SyntaxSniper() {
         setActive(0);
         setTimeLeft(PER_DRILL_SECONDS);
         setView("playing");
+        // Completion time is measured from the drill appearing, not from the
+        // first keystroke, so time spent reading counts toward it.
+        drillStartRef.current = Date.now();
+        drillMissesRef.current = 0;
+        drillHitsRef.current = 0;
+        drillTokenMissesRef.current = {};
     };
 
     const restart = () => {
-        if (!mode) return;
-        const deck = buildSession(mode);
+        // Replays start a new round, so they are held to the same limits as
+        // the mode picker — Practice included, now that it has a cap.
+        if (!mode || !canStartMode(GAME.SNIPER, mode)) return;
+        const deck = startSession(mode);
         setSession(deck);
         setScore(0);
         setMisses(0);
         setCompletedDrills(0);
+        drillLogRef.current = [];
+        keysRef.current = { right: 0, wrong: 0 };
         startDrillIn(deck, 0);
     };
 
@@ -179,6 +228,8 @@ export default function SyntaxSniper() {
 
             e.preventDefault();
             if (e.key === expected) {
+                keysRef.current.right += 1;
+                drillHitsRef.current += 1;
                 const next = [...filledRef.current];
                 next[idx] = e.key;
                 setFilled(next);
@@ -189,7 +240,11 @@ export default function SyntaxSniper() {
                     setActive(idx + 1);
                 }
             } else {
+                keysRef.current.wrong += 1;
                 setMisses((m) => m + 1);
+                drillMissesRef.current += 1;
+                const token = tokenCategory(expected);
+                drillTokenMissesRef.current[token] = (drillTokenMissesRef.current[token] ?? 0) + 1;
                 setTimeLeft((t) => Math.max(0, t - 0.5));
                 setShake(true);
                 setTimeout(() => setShake(false), 180);
@@ -208,6 +263,28 @@ export default function SyntaxSniper() {
             earned = 50 + Math.round(tNow * 5);
             setScore((s) => s + earned);
         }
+
+        // Record this drill before moving on (Objective 2.3, SDD 3.1.3). A
+        // missed drill is classified by the token of the blank the player was
+        // still on when time ran out.
+        const played = sessionRef.current[drillIdxRef.current];
+        if (played) {
+            const blanks = played.answers.length;
+            const hits = cleared ? blanks : drillHitsRef.current;
+            drillLogRef.current.push({
+                itemId: played.id ?? null,
+                topic: played.topic ?? null,
+                difficulty: played.difficulty ?? null,
+                cleared,
+                timeMs: Math.max(0, Date.now() - drillStartRef.current),
+                misses: drillMissesRef.current,
+                blanks,
+                hits,
+                tokenMisses: { ...drillTokenMissesRef.current },
+                errorCategory: cleared ? null : tokenCategory(played.answers[hits]),
+            });
+        }
+
         const nextIdx = drillIdxRef.current + 1;
         if (nextIdx >= sessionRef.current.length) {
             finalise(earned);
@@ -224,7 +301,9 @@ export default function SyntaxSniper() {
         const totalScore = scoreRef.current + pendingBonus;
         const drillsCleared = completedDrillsRef.current + (pendingBonus > 0 ? 1 : 0);
         const totalBlanks = sessionRef.current.reduce((sum, d) => sum + d.answers.length, 0);
-        const hits = Math.round(totalScore - (drillsCleared * 50)) / 10;
+        const counts = sessionCounts(keysRef.current.right, keysRef.current.wrong);
+        const figures = sessionFigures(drillLogRef.current);
+        // Drills cleared: the results remark and this device's highs and lows.
         const percent = sessionRef.current.length === 0
             ? 0
             : Math.round((drillsCleared / sessionRef.current.length) * 100);
@@ -233,30 +312,33 @@ export default function SyntaxSniper() {
             recordAttempt(GAME.SNIPER, modeRef.current, {
                 score: totalScore,
                 percent,
-                misses: missesRef.current,
+                misses: counts.errorCount,
                 drillsCleared,
                 totalDrills: sessionRef.current.length,
                 totalBlanks,
-                hits,
+                hits: counts.correctCount,
             });
         }
+        const roundNo = roundNoRef.current;
         submitScore("SYNTAX_SAVER", {
             score: totalScore,
-            accuracy: percent,
+            accuracy: figures ? figures.accuracy : 0, // keystroke accuracy (SDD 3.1.3)
             wpm: 0,
             modeType: modeRef.current,        // PRE_TEST / PRACTICE / POST_TEST
-            correctCount: drillsCleared,       // drills cleared correctly
-            totalCount: sessionRef.current.length, // drills presented
-            errorCount: missesRef.current,     // wrong keystrokes
+            ...counts,                         // keystrokes: right, right + wrong, wrong
+            timeSpent: sessionSeconds(drillLogRef.current.reduce((ms, d) => ms + d.timeMs, 0)),
+            drills: drillLogRef.current,       // per-drill detail (Objective 2.3)
+            testSet: testSetRef.current,       // fixed Pre/Post set; null in Practice
+            tier: roundTierRef.current,        // Practice tier; null in Pre/Post-Test
+        }).then((saved) => {
+            sniperTier.applySaved(saved);
+            if (saved?.tierPromoted && roundNoRef.current === roundNo) setPromotedTo(saved.sniperTier);
         });
+        setResults({ figures, tokenMisses: tokenMissTotals(drillLogRef.current) });
         setView("done");
     };
 
-    const accuracy = useMemo(() => {
-        const hits = score / 10;
-        const total = hits + misses;
-        return total === 0 ? 100 : Math.round((hits / total) * 100);
-    }, [score, misses]);
+    const figures = results?.figures;
 
     const stats = mode ? getHighLow(GAME.SNIPER, mode) : { highest: null, lowest: null, count: 0 };
     const remarkPercent = session.length === 0 ? 0 : Math.round((completedDrills / session.length) * 100);
@@ -305,12 +387,16 @@ export default function SyntaxSniper() {
                 </Typography>
 
                 {view === "mode" && (
-                    <ModePickerCard
-                        game={GAME.SNIPER}
-                        onPick={onPickMode}
-                        title="Syntax Sniper — pick a mode"
-                        subtitle="Practice uses an open drill bank; Pre-Test and Post-Test pull from a separate, sealed bank."
-                    />
+                    <>
+                        <TierPanel progress={sniperTier.progress} />
+                        <ModePickerCard
+                            game={GAME.SNIPER}
+                            onPick={onPickMode}
+                            title="Syntax Sniper — pick a mode"
+                            subtitle="Practice plays 6 drills at your tier: 5 from it and 1 review drill. Pre-Test and Post-Test give everyone the same 20 drills from a separate, sealed bank, in shuffled order."
+                            ready={!banks.loading && !sniperTier.loading}
+                        />
+                    </>
                 )}
 
                 {view === "playing" && drill && (
@@ -339,6 +425,7 @@ export default function SyntaxSniper() {
                                     />
                                 </Typography>
                                 <Stack direction="row" spacing={2}>
+                                    {roundTier && <Chip size="small" label={`Tier ${roundTier}`} variant="outlined" />}
                                     <Chip size="small" label={`Score ${score}`} color="primary" />
                                     <Chip size="small" label={`Misses ${misses}`} color={misses > 0 ? "error" : "default"} variant="outlined" />
                                     <Chip size="small" label={`Time ${timeLeft.toFixed(1)}s`} color="warning" />
@@ -418,11 +505,29 @@ export default function SyntaxSniper() {
                                 {remark.text}
                             </Alert>
 
-                            <Stack direction="row" spacing={3} justifyContent="center" sx={{ mb: 3, flexWrap: "wrap" }}>
+                            {promotedTo && (
+                                <Alert severity="success" sx={{ mb: 3, mx: "auto", maxWidth: 480, justifyContent: "center" }}>
+                                    Promoted to Tier {promotedTo}! Your next Practice round plays harder drills.
+                                </Alert>
+                            )}
+
+                            <Stack direction="row" spacing={3} justifyContent="center" sx={{ mb: 2, flexWrap: "wrap" }}>
                                 <Stat label="Score" value={score} />
                                 <Stat label="Drills cleared" value={`${completedDrills} / ${session.length}`} />
                                 <Stat label="Misses" value={misses} />
-                                <Stat label="Accuracy" value={`${accuracy}%`} />
+                                <Stat label="Accuracy" value={`${figures ? figures.accuracy : 0}%`} />
+                                <Stat label="Keys / min" value={figures?.kpm ?? "—"} />
+                                <Stat
+                                    label="Time / blank"
+                                    value={figures?.timePerBlankMs != null ? `${(figures.timePerBlankMs / 1000).toFixed(1)}s` : "—"}
+                                />
+                            </Stack>
+
+                            <Stack direction="row" spacing={1} justifyContent="center" sx={{ mb: 3, flexWrap: "wrap", rowGap: 1 }}>
+                                {roundTier && <Chip label={`Practice tier ${roundTier}`} variant="outlined" color="primary" />}
+                                {results?.tokenMisses.map(({ token, label, count }) => (
+                                    <Chip key={token} label={`${label} misses: ${count}`} variant="outlined" color="error" />
+                                ))}
                             </Stack>
 
                             {mode && stats.count > 1 && (
@@ -444,7 +549,7 @@ export default function SyntaxSniper() {
                                     variant="contained"
                                     color="primary"
                                     onClick={restart}
-                                    disabled={mode !== MODE.PRACTICE && !canStartMode(GAME.SNIPER, mode)}
+                                    disabled={!canStartMode(GAME.SNIPER, mode)}
                                 >
                                     Play again
                                 </Button>
@@ -460,9 +565,9 @@ export default function SyntaxSniper() {
                                     View My Stats
                                 </Button>
                             </Stack>
-                            {mode !== MODE.PRACTICE && !canStartMode(GAME.SNIPER, mode) && (
+                            {nextStepMessage(GAME.SNIPER, mode) && (
                                 <Typography variant="caption" sx={{ mt: 2, display: "block", color: "text.secondary" }}>
-                                    No attempts remaining in {MODE_META[mode]?.label}. Drill in Practice mode to keep training.
+                                    {nextStepMessage(GAME.SNIPER, mode)}
                                 </Typography>
                             )}
                         </CardContent>
@@ -477,11 +582,42 @@ export default function SyntaxSniper() {
             onClose={() => setSnackbarOpen(false)}
             anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
         >
-            <Alert onClose={() => setSnackbarOpen(false)} severity={submitSuccess ? "success" : "error"} sx={{ width: "100%" }}>
+            <Alert onClose={() => setSnackbarOpen(false)} severity={submitSeverity} sx={{ width: "100%" }}>
                 {submitMessage}
             </Alert>
         </Snackbar>
         </>
+    );
+}
+
+// The student's Practice tier and what the next one needs (SRS T2.2).
+function TierPanel({ progress }) {
+    const { tier, topTier, roundsAtTier, averageAccuracy, averageKpm, next } = progress;
+    return (
+        <Card variant="outlined" sx={{ mb: 2 }}>
+            <CardContent>
+                <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+                    Practice tier {tier} of {topTier}
+                </Typography>
+                {next && (
+                    <Typography variant="body2" color="text.secondary">
+                        To reach Tier {next.tier}: at least {next.rounds} rounds at this tier averaging
+                        {" "}{next.accuracy}% accuracy and {next.kpm} keys per minute.
+                    </Typography>
+                )}
+                {!next && tier >= topTier && (
+                    <Typography variant="body2" color="text.secondary">
+                        Top tier: Practice plays the hardest drills.
+                    </Typography>
+                )}
+                {roundsAtTier > 0 && (
+                    <Typography variant="body2" color="text.secondary">
+                        So far at this tier: {roundsAtTier} round{roundsAtTier === 1 ? "" : "s"},
+                        {" "}{averageAccuracy}% accuracy, {averageKpm} keys per minute.
+                    </Typography>
+                )}
+            </CardContent>
+        </Card>
     );
 }
 

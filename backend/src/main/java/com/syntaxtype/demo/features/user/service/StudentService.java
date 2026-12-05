@@ -1,5 +1,6 @@
 package com.syntaxtype.demo.features.user.service;
 
+import com.syntaxtype.demo.core.enums.Role;
 import com.syntaxtype.demo.features.user.dto.StudentDTO;
 import com.syntaxtype.demo.features.user.dto.UserDTO;
 import com.syntaxtype.demo.features.user.entity.Student;
@@ -81,8 +82,30 @@ public class StudentService {
                 .map(this::convertToDTO);
     }
 
+    /**
+     * Saves the details form. Registration already creates an empty profile row
+     * ({@link UserService#getOrCreateStudentProfile}), so this fills that row in.
+     * Inserting a second one fails, because the row's key is the user id.
+     */
+    @Transactional
     public StudentDTO save(StudentDTO studentDTO, User user) {
-        Student student = convertFromDTO(studentDTO, user);
+        ProfileFields.requireRole(user, Role.STUDENT);
+        String firstName = ProfileFields.required(studentDTO.getFirstName(), "First name");
+        String lastName = ProfileFields.required(studentDTO.getLastName(), "Last name");
+        String universityEmail = ProfileFields.required(studentDTO.getUniversityEmail(), "University email");
+        String course = ProfileFields.required(studentDTO.getCourse(), "Course");
+        String yearLevel = ProfileFields.required(studentDTO.getYearLevel(), "Year level");
+        String className = ProfileFields.required(studentDTO.getClassName(), "Class name");
+        String section = ProfileFields.required(studentDTO.getSection(), "Section");
+
+        Student student = userService.getOrCreateStudentProfile(user);
+        student.setFirstName(firstName);
+        student.setLastName(lastName);
+        student.setUniversityEmail(universityEmail);
+        student.setCourse(course);
+        student.setYearLevel(yearLevel);
+        student.setClassName(className);
+        student.setSection(section);
         return convertToDTO(studentRepository.save(student));
     }
 
@@ -195,22 +218,5 @@ public class StudentService {
                 .className(student.getClassName())
                 .section(student.getSection())
                 .build();
-    }
-
-    public Student convertFromDTO(StudentDTO studentDTO, User user) {
-        if (studentDTO == null) return null;
-
-        Student student = new Student();
-        student.setStudentId(studentDTO.getStudentId());
-        student.setUser(user);
-        student.setFirstName(studentDTO.getFirstName());
-        student.setLastName(studentDTO.getLastName());
-        student.setUniversityEmail(studentDTO.getUniversityEmail());
-        student.setCourse(studentDTO.getCourse());
-        student.setYearLevel(studentDTO.getYearLevel());
-        student.setClassName(studentDTO.getClassName());
-        student.setSection(studentDTO.getSection());
-
-        return student;
     }
 }

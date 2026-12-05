@@ -12,21 +12,32 @@ import HelpOutlineIcon from "@mui/icons-material/HelpOutline";
 import ArrowForwardIcon from "@mui/icons-material/ArrowForward";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import TrendingUpIcon from "@mui/icons-material/TrendingUp";
-import { practiceBank, testBank, enemies } from "../data/translationPrompts";
-import { tokensEqual } from "../../../shared/utils/codeCompare";
+import { enemies } from "../data/translationEnemies";
+import { promptsPerEnemy, enemyIndexAt, promptsForEnemy, testHitDamage } from "../data/translationTestRun";
+import { translationApi } from "../data/translationApi";
+import AnswerFeedback from "../components/AnswerFeedback";
+import { shuffledWith } from "../../../shared/assessment/testSets";
+import { sessionCounts, sessionSeconds } from "../../../shared/assessment/sessionCounts";
 import ModePickerCard from "../../../shared/assessment/ModePickerCard";
 import { useScoreSubmission } from "../../../shared/hooks/useScoreSubmission";
 import {
-    MODE, GAME, MODE_META, canStartMode, recordAttempt, getHighLow, getRemark,
+    MODE, GAME, MODE_META, canStartMode, recordAttempt, getHighLow, getRemark, nextStepMessage,
 } from "../../../shared/assessment/modes";
 
 /**
- * Translation Terminal — English→C combat.
+ * Translation Terminal — English→C combat, checked on the server (SRS T3.1).
  *
- * Flow: mode picker → enemy picker → combat → victory/defeat results.
- * Mode determines (a) which prompt bank is in play, (b) attempt limit, and
- * (c) the remarks tier on the result screen. `enemies` is shared across modes
- * — only the prompt content differs.
+ * Picking a mode starts a round on the server, which hands over the prompts
+ * without their answers. Each prompt is shown through the server, which times
+ * the answer, and each answer is sent there to be checked; the game only learns
+ * right or wrong, and in Practice what to fix.
+ *
+ * Practice: mode picker → enemy picker → combat → victory/defeat results, with
+ * random prompts until the enemy or the student runs out of HP. A wrong answer
+ * stops the fight to show the first wrong token and a hint.
+ * Pre-Test / Post-Test: mode picker → the server's fixed set, in a shuffled
+ * order (see translationTestRun.js) → "Test complete". The run always lasts
+ * every prompt; running out of HP does not end it, and there is no feedback.
  */
 
 const ROUND_SECONDS = 20;
@@ -44,11 +55,30 @@ function pickPromptForEnemy(bank, enemy, alreadyUsed) {
     return final[Math.floor(Math.random() * final.length)];
 }
 
+/** A call to the server that failed: why, and Try again when sending it again is safe. */
+function RoundProblem({ problem, onBack }) {
+    return (
+        <Alert
+            severity="error"
+            sx={{ mt: 2 }}
+            action={
+                <Stack direction="row" spacing={1}>
+                    {problem.retry && <Button color="inherit" size="small" onClick={problem.retry}>Try again</Button>}
+                    <Button color="inherit" size="small" onClick={onBack}>Back to mode picker</Button>
+                </Stack>
+            }
+        >
+            {problem.message}
+        </Alert>
+    );
+}
+
 export default function TranslationTerminal() {
     const theme = useTheme();
     const isDark = theme.palette.mode === "dark";
 
-    const [view, setView] = useState("mode"); // mode | tutorial | picker | combat | victory | defeat
+    // mode | tutorial | starting | picker | combat | victory | defeat | complete
+    const [view, setView] = useState("mode");
     const [tutorialStep, setTutorialStep] = useState(0);
     const [mode, setMode] = useState(null);
     const [enemyIdx, setEnemyIdx] = useState(0);
@@ -64,33 +94,155 @@ export default function TranslationTerminal() {
     const [promptsAnswered, setPromptsAnswered] = useState(0);
     const [promptsCorrect, setPromptsCorrect] = useState(0);
     const [recorded, setRecorded] = useState(false);
+    const [pasteBlocked, setPasteBlocked] = useState(false);
+    // Pre/Post-Test only: { prompts, perEnemy, setId }, and how far through the
+    // run the student is.
+    const [testRun, setTestRun] = useState(null);
+    const [testPos, setTestPos] = useState(0);
+    const [enemiesDefeated, setEnemiesDefeated] = useState(0);
+    const testRunRef = useRef(null);
+    const testPosRef = useRef(0);
 
-    const navigate = useNavigate();
-    const { submitScore, submitSuccess, submitMessage, snackbarOpen, setSnackbarOpen } = useScoreSubmission();
+    // The server's round, and the position the next prompt is shown at.
+    const roundRef = useRef(null);
+    const positionRef = useRef(0);
+    // Within combat: showing (waiting for the server to note the prompt) →
+    // answering → checking → feedback (Practice, after a wrong answer).
+    const [phase, setPhase] = useState("showing");
+    const phaseRef = useRef("showing");
+    const moveTo = (next) => { phaseRef.current = next; setPhase(next); };
+    const [feedback, setFeedback] = useState(null);
+    const afterFeedbackRef = useRef(null);
+    // A call that failed: its message, and how to try it again when that's safe.
+    const [problem, setProblem] = useState(null);
+    const deadlineRef = useRef(0);
+    const answerRef = useRef("");
+    useEffect(() => { answerRef.current = answer; }, [answer]);
 
-    const inputRef = useRef(null);
-    const viewRef = useRef(view);
-    const recordedRef = useRef(recorded);
-    useEffect(() => { viewRef.current = view; }, [view]);
-    useEffect(() => { recordedRef.current = recorded; }, [recorded]);
-
-    const enemy = enemies[enemyIdx];
-    const bank = mode === MODE.PRACTICE ? practiceBank : testBank;
-
-    // Practice lets the student choose their opponent (difficulty). Pre-Test and
-    // Post-Test are standardized assessments — everyone faces the same sequence
-    // starting from the first enemy, so no difficulty selection is offered.
-    const proceedToPlay = (m) => {
-        if (m === MODE.PRACTICE) {
-            setView("picker");
-        } else {
-            startCombat(0);
-        }
+    // Time on task (SDD 3.1.4): each prompt runs from when it appears to when
+    // it is answered or times out. The server keeps its own count and saves
+    // that one; this is what the game sends alongside.
+    const answerMsRef = useRef(0);
+    const promptShownAtRef = useRef(0);
+    const clockPrompt = () => {
+        answerMsRef.current += Math.max(0, Date.now() - promptShownAtRef.current);
     };
 
+    const navigate = useNavigate();
+    const { submitScore, submitSeverity, submitMessage, snackbarOpen, setSnackbarOpen } = useScoreSubmission();
+
+    const inputRef = useRef(null);
+    const recordedRef = useRef(recorded);
+    const pasteHintRef = useRef(null);
+    useEffect(() => { recordedRef.current = recorded; }, [recorded]);
+    useEffect(() => () => clearTimeout(pasteHintRef.current), []);
+
+    // The answer box measures whether the student can WRITE the C statement, so
+    // the answer has to be typed. Paste, drag-drop and cut/copy are all blocked:
+    // paste and drop would let a model answer in from another tab, and copy/cut
+    // would let one student hand their answer to the next. This covers the
+    // ordinary routes (Ctrl/Cmd-V, right-click, middle-click, dragging text in)
+    // — it is an honesty measure, not a sandbox, and devtools still defeats it.
+    const blockClipboard = (e) => {
+        e.preventDefault();
+        setPasteBlocked(true);
+        clearTimeout(pasteHintRef.current);
+        pasteHintRef.current = setTimeout(() => setPasteBlocked(false), 2500);
+    };
+
+    const enemy = enemies[enemyIdx];
+    const limitSeconds = () => roundRef.current?.timeLimitSeconds || ROUND_SECONDS;
+    const fail = (error, retry) => setProblem({ message: error.message, retry: error.retryable ? retry : null });
+
+    // Puts a prompt on screen once the server has noted it, so the time the
+    // server allows starts no later than the student's.
+    const present = async (p) => {
+        setPrompt(p);
+        setAnswer("");
+        setFeedback(null);
+        setProblem(null);
+        setTime(limitSeconds());
+        moveTo("showing");
+        try {
+            await translationApi.showPrompt(roundRef.current.attemptId, positionRef.current, p.id);
+        } catch (e) {
+            fail(e, () => present(p));
+            return;
+        }
+        deadlineRef.current = Date.now() + limitSeconds() * 1000;
+        promptShownAtRef.current = Date.now();
+        moveTo("answering");
+        setTimeout(() => inputRef.current?.focus(), 50);
+    };
+
+    // A new round on the server. Practice goes on to the enemy picker, or
+    // straight into a fight with `enemyIdx` for Rematch and Next enemy.
+    const startRound = async (m, enemyIdxToFight = null) => {
+        setView("starting");
+        setProblem(null);
+        let round;
+        try {
+            round = await translationApi.startRound(m);
+        } catch (e) {
+            fail(e, () => startRound(m, enemyIdxToFight));
+            return;
+        }
+        roundRef.current = round;
+        positionRef.current = 0;
+        answerMsRef.current = 0;
+        if (m !== MODE.PRACTICE) startTest(round);
+        else if (enemyIdxToFight != null) startCombat(enemyIdxToFight, round);
+        else setView("picker");
+    };
+
+    const startTest = (round) => {
+        const run = {
+            prompts: shuffledWith(round.prompts),
+            perEnemy: promptsPerEnemy(round.prompts.length, enemies.length),
+            setId: round.testSet,
+        };
+        testRunRef.current = run;
+        testPosRef.current = 0;
+        setTestRun(run);
+        setTestPos(0);
+        setEnemiesDefeated(0);
+        setEnemyIdx(0);
+        setEnemyHp(enemies[0].hp);
+        setPlayerHp(playerMaxHp);
+        setCombo(0);
+        setPromptsAnswered(0);
+        setPromptsCorrect(0);
+        setRecorded(false);
+        setView("combat");
+        present(run.prompts[0]);
+    };
+
+    // Next prompt of the fixed run, a fresh enemy every `perEnemy` prompts, and
+    // the end of the test after the last prompt — never earlier.
+    const advanceTest = () => {
+        const run = testRunRef.current;
+        const next = testPosRef.current + 1;
+        if (next >= run.prompts.length) {
+            setView("complete");
+            return;
+        }
+        testPosRef.current = next;
+        setTestPos(next);
+        if (next % run.perEnemy === 0) {
+            const idx = enemyIndexAt(next, run.perEnemy, enemies.length);
+            setEnemyIdx(idx);
+            setEnemyHp(enemies[idx].hp);
+        }
+        present(run.prompts[next]);
+    };
+
+    // Practice lets the student choose their opponent (difficulty). Pre-Test and
+    // Post-Test are standardized assessments — everyone answers the same fixed
+    // prompts against the same enemies, so no difficulty selection is offered.
     const onPickMode = (m) => {
         if (!canStartMode(GAME.TRANSLATION, m)) return;
         setMode(m);
+        tutorialFromPickerRef.current = false;
         try {
             if (!localStorage.getItem(TUTORIAL_SEEN_KEY)) {
                 setTutorialStep(0);
@@ -98,23 +250,30 @@ export default function TranslationTerminal() {
                 return;
             }
         } catch {}
-        proceedToPlay(m);
+        startRound(m);
     };
 
+    // The tutorial opens before the first round, or from the enemy picker's help
+    // button, where the round has already started and only the picker is left.
+    const tutorialFromPickerRef = useRef(false);
     const finishTutorial = () => {
         try { localStorage.setItem(TUTORIAL_SEEN_KEY, "1"); } catch {}
         setTutorialStep(0);
-        proceedToPlay(mode);
+        if (tutorialFromPickerRef.current) setView("picker");
+        else startRound(mode);
     };
 
     const openTutorial = () => {
+        tutorialFromPickerRef.current = true;
         setTutorialStep(0);
         setView("tutorial");
     };
 
-    const startCombat = (idx) => {
+    const startCombat = (idx, round = roundRef.current) => {
         const e = enemies[idx];
         if (!e) return;
+        testRunRef.current = null;
+        setTestRun(null);
         setEnemyIdx(idx);
         setEnemyHp(e.hp);
         setPlayerHp(playerMaxHp);
@@ -122,63 +281,55 @@ export default function TranslationTerminal() {
         setPromptsAnswered(0);
         setPromptsCorrect(0);
         setRecorded(false);
-        const used = [];
-        const p = pickPromptForEnemy(bank, e, used);
+        const p = pickPromptForEnemy(round.prompts, e, []);
         setUsedIds([p.id]);
-        setPrompt(p);
-        setAnswer("");
-        setTime(ROUND_SECONDS);
         setView("combat");
-        setTimeout(() => inputRef.current?.focus(), 50);
+        present(p);
     };
 
-    const restart = () => startCombat(enemyIdx);
+    // Rematch and "Next enemy" each start a new round, so they are held to the
+    // same limits as the mode picker — Practice included, now that it has a
+    // cap — and get a new round from the server, since the last one was saved.
+    const playNextRound = (idx) => {
+        if (!canStartMode(GAME.TRANSLATION, mode)) return;
+        startRound(MODE.PRACTICE, idx);
+    };
+    // A test retaken after a teacher reset replays the fixed run, not a
+    // Practice-style fight.
+    const restart = () => {
+        if (mode === MODE.PRACTICE) {
+            playNextRound(enemyIdx);
+        } else if (canStartMode(GAME.TRANSLATION, mode)) {
+            startRound(mode);
+        }
+    };
 
     const backToModePicker = () => {
+        setProblem(null);
+        setFeedback(null);
         setView("mode");
         setMode(null);
     };
 
-    // Round timer
+    // Round timer, from a deadline rather than by counting ticks, so a tab the
+    // browser slows down can't stretch it. Runs only while the student can type.
+    const submitRef = useRef(null);
     useEffect(() => {
-        if (view !== "combat") return;
+        if (view !== "combat" || phase !== "answering") return;
         const t = setInterval(() => {
-            setTime((prev) => {
-                if (prev <= 0.1) {
-                    onMiss(true);
-                    return ROUND_SECONDS;
-                }
-                return prev - 0.1;
-            });
+            const left = Math.max(0, (deadlineRef.current - Date.now()) / 1000);
+            setTime(left);
+            if (left <= 0) submitRef.current(true);
         }, 100);
         return () => clearInterval(t);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [view, prompt]);
-
-    const onMiss = (timeout) => {
-        if (viewRef.current !== "combat") return;
-        const dmg = enemy.attack;
-        setFlash("miss");
-        setTimeout(() => setFlash(null), 300);
-        setCombo(0);
-        setPromptsAnswered((n) => n + 1);
-        setPlayerHp((prev) => {
-            const next = Math.max(0, prev - dmg);
-            if (next === 0) setView("defeat");
-            return next;
-        });
-        nextPrompt();
-    };
+    }, [view, phase]);
 
     const nextPrompt = () => {
         const e = enemies[enemyIdx];
-        setUsedIds((used) => {
-            const next = pickPromptForEnemy(bank, e, used);
-            setPrompt(next);
-            return [...used, next.id];
-        });
-        setAnswer("");
-        setTime(ROUND_SECONDS);
+        const bank = roundRef.current.prompts;
+        const next = pickPromptForEnemy(bank, e, usedIds);
+        setUsedIds((used) => [...used, next.id]);
+        present(next);
     };
 
     // Auto-advance to the next enemy after a win so combat is continuous. Player
@@ -191,57 +342,118 @@ export default function TranslationTerminal() {
         setEnemyIdx(idx);
         setEnemyHp(e.hp);
         setCombo(0);
-        setUsedIds((used) => {
-            const p = pickPromptForEnemy(bank, e, used);
-            setPrompt(p);
-            return [...used, p.id];
-        });
-        setAnswer("");
-        setTime(ROUND_SECONDS);
-        setView("combat");
-        setTimeout(() => inputRef.current?.focus(), 50);
+        const p = pickPromptForEnemy(roundRef.current.prompts, e, usedIds);
+        setUsedIds((used) => [...used, p.id]);
+        present(p);
     };
 
-    const onSubmit = () => {
-        if (view !== "combat" || !prompt) return;
-        if (tokensEqual(prompt.solution, answer)) {
-            const newCombo = combo + 1;
-            const multiplier = 1 + Math.floor(newCombo / 3);
-            const dmg = prompt.damage * multiplier;
-            const killed = enemyHp - dmg <= 0;
-            setCombo(newCombo);
-            setFlash("hit");
-            setTimeout(() => setFlash(null), 300);
-            setPromptsAnswered((n) => n + 1);
-            setPromptsCorrect((n) => n + 1);
-            if (killed) {
-                if (enemyIdx + 1 < enemies.length) {
-                    advanceToNextEnemy(enemyIdx + 1); // beat enemy → straight to the next
-                } else {
-                    setEnemyHp(0);
-                    setView("victory");               // cleared the final enemy
-                }
+    const hit = () => {
+        setFlash("hit");
+        setTimeout(() => setFlash(null), 300);
+        setPromptsAnswered((n) => n + 1);
+        setPromptsCorrect((n) => n + 1);
+        const run = testRunRef.current;
+        if (run) {
+            const pos = testPosRef.current;
+            const idx = enemyIndexAt(pos, run.perEnemy, enemies.length);
+            const dmg = testHitDamage(enemies[idx], promptsForEnemy(idx, run.prompts.length, run.perEnemy));
+            const left = Math.max(0, enemyHp - dmg);
+            if (enemyHp > 0 && left === 0) setEnemiesDefeated((n) => n + 1);
+            setEnemyHp(left);
+            setCombo(combo + 1);
+            advanceTest();
+            return;
+        }
+        const newCombo = combo + 1;
+        const multiplier = 1 + Math.floor(newCombo / 3);
+        const dmg = (prompt.damage || 10) * multiplier;
+        setCombo(newCombo);
+        if (enemyHp - dmg <= 0) {
+            if (enemyIdx + 1 < enemies.length) {
+                advanceToNextEnemy(enemyIdx + 1); // beat enemy → straight to the next
             } else {
-                setEnemyHp(enemyHp - dmg);
-                nextPrompt();
+                setEnemyHp(0);
+                setView("victory");               // cleared the final enemy
             }
         } else {
-            onMiss(false);
+            setEnemyHp(enemyHp - dmg);
+            nextPrompt();
         }
     };
+
+    const miss = (reply, typed) => {
+        setFlash("miss");
+        setTimeout(() => setFlash(null), 300);
+        setCombo(0);
+        setPromptsAnswered((n) => n + 1);
+        const run = testRunRef.current;
+        if (run) {
+            const attacker = enemies[enemyIndexAt(testPosRef.current, run.perEnemy, enemies.length)];
+            setPlayerHp((prev) => Math.max(0, prev - attacker.attack));
+            advanceTest();
+            return;
+        }
+        const hpLeft = Math.max(0, playerHp - enemy.attack);
+        setPlayerHp(hpLeft);
+        afterFeedbackRef.current = hpLeft === 0 ? () => setView("defeat") : nextPrompt;
+        setFeedback({
+            answer: typed,
+            text: reply.feedbackText || "Not quite.",
+            token: reply.mismatchedTokens?.[0] || null,
+        });
+        moveTo("feedback");
+    };
+
+    const continueAfterFeedback = () => {
+        const next = afterFeedbackRef.current;
+        afterFeedbackRef.current = null;
+        setFeedback(null);
+        next?.();
+    };
+
+    // Sends the answer on screen, or what was typed when the timer ran out. The
+    // game is frozen until the server replies, so the state read here is still
+    // current when the reply arrives.
+    const submit = async (timedOut = false) => {
+        if (phaseRef.current !== "answering" || !prompt) return;
+        moveTo("checking");
+        clockPrompt();
+        const attemptId = roundRef.current.attemptId;
+        const position = positionRef.current;
+        const typed = answerRef.current;
+        const send = async () => {
+            setProblem(null);
+            let reply;
+            try {
+                reply = await translationApi.checkAnswer(attemptId, position, prompt.id, typed, timedOut);
+            } catch (e) {
+                fail(e, send);
+                return;
+            }
+            positionRef.current = position + 1;
+            if (reply.isCorrect) hit();
+            else miss(reply, typed);
+        };
+        await send();
+    };
+    submitRef.current = submit;
 
     const onKey = (e) => {
         if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
-            onSubmit();
+            submit(false);
         }
     };
 
-    // Record the run once when entering victory/defeat. Score = HP remaining +
-    // 5 × prompts cleared correctly. Percent = correct / answered for remarks.
+    // Record the run once when it ends. Score = HP remaining + 5 × prompts
+    // cleared correctly + 50 for beating every enemy. Percent = correct /
+    // answered for remarks. The server replaces the counts, time and test set
+    // with the ones from the answers it checked for this round.
     useEffect(() => {
-        if ((view === "victory" || view === "defeat") && !recordedRef.current && mode) {
-            const score = playerHp + promptsCorrect * 5 + (view === "victory" ? 50 : 0);
+        const ended = view === "victory" || view === "defeat" || view === "complete";
+        if (ended && !recordedRef.current && mode) {
+            const beatAll = view === "victory" || (view === "complete" && enemiesDefeated === enemies.length);
+            const score = playerHp + promptsCorrect * 5 + (beatAll ? 50 : 0);
             const percent = promptsAnswered === 0
                 ? 0
                 : Math.round((promptsCorrect / promptsAnswered) * 100);
@@ -253,13 +465,16 @@ export default function TranslationTerminal() {
             submitScore("CODE_CHALLENGES", {
                 score, accuracy: percent, wpm: 0,
                 modeType: mode,                              // PRE_TEST / PRACTICE / POST_TEST
-                correctCount: promptsCorrect,                // C code recalled correctly
-                totalCount: promptsAnswered,                 // prompts attempted
-                errorCount: promptsAnswered - promptsCorrect, // recall misses
+                ...sessionCounts(promptsCorrect, promptsAnswered - promptsCorrect), // prompts
+                timeSpent: sessionSeconds(answerMsRef.current),
+                testSet: testRunRef.current?.setId ?? null,  // fixed Pre/Post set; null in Practice
+                translationAttemptId: roundRef.current?.attemptId ?? null,
             });
             setRecorded(true);
         }
-    }, [view, mode, playerHp, promptsAnswered, promptsCorrect, enemy]);
+        // submitScore is a new function every render; listing it would rerun this on every render.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [view, mode, playerHp, promptsAnswered, promptsCorrect, enemy, enemiesDefeated]);
 
     // ─── Tutorial slides ──────────────────────────────────────────────────────
     const renderTutorial = () => {
@@ -316,10 +531,10 @@ export default function TranslationTerminal() {
                         <Box sx={{ bgcolor: isDark ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.04)", borderRadius: 2, p: 2 }}>
                             <Typography variant="overline" color="text.secondary">Prompt</Typography>
                             <Typography variant="h6" sx={{ mt: 0.5 }}>
-                                Declare an integer named score and set it to 0.
+                                Declare an integer named coins and set it to 5.
                             </Typography>
                         </Box>
-                        {codeBox("int score = 0;", "#7BE093")}
+                        {codeBox("int coins = 5;", "#7BE093")}
                         <Typography variant="caption" color="text.secondary">
                             ↑ This is what you'd type. Then press Enter or click Attack.
                         </Typography>
@@ -341,7 +556,7 @@ export default function TranslationTerminal() {
                             {
                                 color: "#ef4444", bg: "rgba(239,68,68,0.08)",
                                 label: "❌ Wrong answer or timeout",
-                                text: `The enemy attacks you and your combo resets. You have ${ROUND_SECONDS} seconds per prompt.`,
+                                text: `The enemy attacks you and your combo resets. You have ${ROUND_SECONDS} seconds per prompt. In Practice, you'll see what to fix.`,
                             },
                             {
                                 color: "#FFC700", bg: "rgba(255,199,0,0.08)",
@@ -368,19 +583,20 @@ export default function TranslationTerminal() {
                             Both of these are accepted for the same prompt:
                         </Typography>
                         <Stack spacing={1}>
-                            {codeBox("int score = 0;", undefined)}
-                            {codeBox("int score=0;", undefined)}
+                            {codeBox("int coins = 5;", undefined)}
+                            {codeBox("int coins=5;", undefined)}
                         </Stack>
                         <Box sx={{ p: 1.5, bgcolor: isDark ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.04)", borderRadius: 1.5 }}>
                             <Typography variant="body2" sx={{ fontWeight: 700, mb: 0.5 }}>Things that DO matter exactly:</Typography>
                             <Typography variant="body2" component="ul" sx={{ pl: 2, m: 0 }}>
-                                <li>Semicolons — <Box component="span" sx={{ ...mono, color: "#FF6B6B" }}>int score = 0</Box> is wrong; the <Box component="span" sx={{ ...mono, color: "#7BE093" }}>;</Box> is required</li>
+                                <li>Semicolons — <Box component="span" sx={{ ...mono, color: "#FF6B6B" }}>int coins = 5</Box> is wrong; the <Box component="span" sx={{ ...mono, color: "#7BE093" }}>;</Box> is required</li>
                                 <li>Variable names — spelled exactly as stated in the prompt</li>
                                 <li>Types and keywords — <Box component="span" sx={mono}>int</Box> vs <Box component="span" sx={mono}>float</Box> matters</li>
                             </Typography>
                         </Box>
                         <Typography variant="body2" color="text.secondary">
                             Tip: read carefully — the prompt names the type, variable name, and value precisely.
+                            Some prompts accept more than one correct way to write them.
                         </Typography>
                     </Stack>
                 ),
@@ -525,8 +741,27 @@ export default function TranslationTerminal() {
                         game={GAME.TRANSLATION}
                         onPick={onPickMode}
                         title="Translation Terminal — pick a mode"
-                        subtitle="Practice uses a separate prompt bank from Pre-Test / Post-Test, so drilling won't leak the test answers."
+                        subtitle="Practice uses a separate prompt bank from Pre-Test / Post-Test, so drilling won't leak the test answers. Pre-Test and Post-Test give everyone the same 16 prompts, 4 per enemy, and you answer all of them."
+                        ready
                     />
+                )}
+
+                {view === "starting" && (
+                    <Card>
+                        <CardContent sx={{ py: 4 }}>
+                            {problem ? (
+                                <RoundProblem problem={problem} onBack={backToModePicker} />
+                            ) : (
+                                <Stack spacing={2} alignItems="center">
+                                    <Typography variant="h6">Starting your round…</Typography>
+                                    <LinearProgress sx={{ width: "60%" }} />
+                                    <Typography variant="caption" color="text.secondary">
+                                        If the server has been asleep, this can take up to a minute.
+                                    </Typography>
+                                </Stack>
+                            )}
+                        </CardContent>
+                    </Card>
                 )}
 
                 {view === "picker" && (
@@ -630,7 +865,7 @@ export default function TranslationTerminal() {
                                             sx={{ height: 8, borderRadius: 4 }}
                                         />
                                     </Box>
-                                    {combo > 0 && (
+                                    {combo > 0 && !testRun && (
                                         <Chip
                                             icon={<FlashOnIcon />}
                                             label={`${combo}x combo`}
@@ -642,20 +877,43 @@ export default function TranslationTerminal() {
 
                                 <LinearProgress
                                     variant="determinate"
-                                    value={(time / ROUND_SECONDS) * 100}
+                                    value={(time / limitSeconds()) * 100}
                                     color={time < 4 ? "error" : "primary"}
                                     sx={{ mb: 2, height: 4, borderRadius: 2 }}
                                 />
 
+                                {testRun && playerHp === 0 && (
+                                    <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1 }}>
+                                        Out of HP — the test keeps going until you have answered every prompt.
+                                    </Typography>
+                                )}
+                                {testRun && (
+                                    <Chip
+                                        size="small"
+                                        variant="outlined"
+                                        label={`Prompt ${testPos + 1} / ${testRun.prompts.length}`}
+                                        sx={{ float: "right" }}
+                                    />
+                                )}
                                 <Typography variant="overline" color="text.secondary">Prompt</Typography>
-                                <Typography variant="h6" sx={{ mb: 2 }}>{prompt.prompt}</Typography>
+                                {/* The prompt appears once the server has noted it, which starts its clock. */}
+                                <Typography variant="h6" sx={{ mb: 2 }} color={phase === "showing" ? "text.secondary" : undefined}>
+                                    {phase === "showing" ? "Loading the next prompt…" : prompt.prompt}
+                                </Typography>
 
                                 <textarea
                                     ref={inputRef}
                                     value={answer}
+                                    disabled={phase !== "answering"}
+                                    aria-label="Your C code"
                                     onChange={(e) => setAnswer(e.target.value)}
                                     onKeyDown={onKey}
+                                    onPaste={blockClipboard}
+                                    onDrop={blockClipboard}
+                                    onCopy={blockClipboard}
+                                    onCut={blockClipboard}
                                     spellCheck={false}
+                                    autoComplete="off"
                                     placeholder="Type the C code here, then press Enter…"
                                     style={{
                                         width: "100%", minHeight: 80, padding: 12,
@@ -667,12 +925,30 @@ export default function TranslationTerminal() {
                                         outline: "none", resize: "vertical",
                                     }}
                                 />
+                                {phase === "feedback" && feedback && (
+                                    <AnswerFeedback
+                                        answer={feedback.answer}
+                                        text={feedback.text}
+                                        token={feedback.token}
+                                        onContinue={continueAfterFeedback}
+                                    />
+                                )}
+                                {problem && <RoundProblem problem={problem} onBack={backToModePicker} />}
                                 <Stack direction="row" spacing={2} justifyContent="space-between" sx={{ mt: 2 }}>
-                                    <Typography variant="caption" color="text.secondary">
-                                        Whitespace tolerant. Press Enter to attack.
+                                    <Typography
+                                        variant="caption"
+                                        color={pasteBlocked ? "error" : "text.secondary"}
+                                    >
+                                        {pasteBlocked
+                                            ? "Copy and paste are disabled — type your answer."
+                                            : "Whitespace tolerant. Press Enter to attack."}
                                     </Typography>
-                                    <Button variant="contained" color="primary" onClick={onSubmit}>
-                                        Attack
+                                    <Button
+                                        variant="contained" color="primary"
+                                        onClick={() => submit(false)}
+                                        disabled={phase !== "answering"}
+                                    >
+                                        {phase === "checking" ? "Checking…" : "Attack"}
                                     </Button>
                                 </Stack>
                             </CardContent>
@@ -680,11 +956,11 @@ export default function TranslationTerminal() {
                     </Stack>
                 )}
 
-                {(view === "victory" || view === "defeat") && (
+                {(view === "victory" || view === "defeat" || view === "complete") && (
                     <Card>
                         <CardContent sx={{ textAlign: "center", py: 6 }}>
                             <Typography variant="h4" sx={{ fontFamily: "'Pixelify Sans', sans-serif", mb: 1 }}>
-                                {view === "victory" ? "Victory!" : "Defeated."}
+                                {view === "victory" ? "Victory!" : view === "defeat" ? "Defeated." : "Test complete"}
                             </Typography>
                             <Alert
                                 severity={remark.tone}
@@ -700,7 +976,9 @@ export default function TranslationTerminal() {
                             <Typography sx={{ mb: 3 }}>
                                 {view === "victory"
                                     ? `You defeated the ${enemy?.name} — ${promptsCorrect}/${promptsAnswered} prompts correct.`
-                                    : `The ${enemy?.name} got the better of you. ${promptsCorrect}/${promptsAnswered} prompts cleared.`}
+                                    : view === "defeat"
+                                        ? `The ${enemy?.name} got the better of you. ${promptsCorrect}/${promptsAnswered} prompts cleared.`
+                                        : `${promptsCorrect}/${promptsAnswered} prompts correct · ${enemiesDefeated}/${enemies.length} enemies defeated.`}
                             </Typography>
 
                             {mode && stats.count > 1 && (
@@ -720,7 +998,7 @@ export default function TranslationTerminal() {
                                     startIcon={<RestartAltIcon />}
                                     variant="outlined"
                                     onClick={restart}
-                                    disabled={mode !== MODE.PRACTICE && !canStartMode(GAME.TRANSLATION, mode)}
+                                    disabled={!canStartMode(GAME.TRANSLATION, mode)}
                                 >
                                     Rematch
                                 </Button>
@@ -728,8 +1006,8 @@ export default function TranslationTerminal() {
                                     <Button
                                         variant="contained"
                                         color="primary"
-                                        onClick={() => startCombat(enemyIdx + 1)}
-                                        disabled={mode !== MODE.PRACTICE && !canStartMode(GAME.TRANSLATION, mode)}
+                                        onClick={() => playNextRound(enemyIdx + 1)}
+                                        disabled={!canStartMode(GAME.TRANSLATION, mode)}
                                     >
                                         Next enemy →
                                     </Button>
@@ -744,9 +1022,9 @@ export default function TranslationTerminal() {
                                     View My Stats
                                 </Button>
                             </Stack>
-                            {mode !== MODE.PRACTICE && !canStartMode(GAME.TRANSLATION, mode) && (
+                            {nextStepMessage(GAME.TRANSLATION, mode) && (
                                 <Typography variant="caption" sx={{ mt: 2, display: "block", color: "text.secondary" }}>
-                                    No attempts remaining in {MODE_META[mode]?.label}. Drill in Practice mode to keep training.
+                                    {nextStepMessage(GAME.TRANSLATION, mode)}
                                 </Typography>
                             )}
                         </CardContent>
@@ -761,7 +1039,7 @@ export default function TranslationTerminal() {
             onClose={() => setSnackbarOpen(false)}
             anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
         >
-            <Alert onClose={() => setSnackbarOpen(false)} severity={submitSuccess ? "success" : "error"} sx={{ width: "100%" }}>
+            <Alert onClose={() => setSnackbarOpen(false)} severity={submitSeverity} sx={{ width: "100%" }}>
                 {submitMessage}
             </Alert>
         </Snackbar>

@@ -25,12 +25,12 @@ import { authFetch } from "../../../shared/api/authFetch";
 import { getAuthToken, setAuthToken } from "../../../shared/auth/AuthUtils";
 import { getUserId, getUsername, getUserRole } from "../../../shared/auth/JwtUtils";
 import {
-    goldGradientText, initials, StatTile, InfoRow, PageBackdrop,
+    goldGradientText, initials, StatTile, InfoRow, PasswordRow, PageBackdrop,
 } from "../components/profileShared";
 
 const QUICK_ACTIONS = [
     { label: "Create lesson",   to: "/lesson",       icon: <EditNoteIcon />,     color: "#C8456D", desc: "Author a new C programming lesson for your class." },
-    { label: "New challenge",   to: "/challenges",   icon: <GpsFixedIcon />,     color: "#FFC700", desc: "Build a coding challenge students can attempt." },
+    { label: "New challenge",   to: "/teacher/classes", icon: <GpsFixedIcon />,  color: "#FFC700", desc: "Make a challenge for one of your classes to play." },
     { label: "Class roster",    to: "/teacher/class", icon: <GroupsIcon />,      color: "#E78AAC", desc: "See every student's stats, sort and filter." },
     { label: "Instructor hub",  to: "/instructor",   icon: <RocketLaunchIcon />, color: "#9C5BE3", desc: "Review submissions and class progress." },
 ];
@@ -457,6 +457,7 @@ export default function TeacherProfile() {
                                     <InfoRow icon={<MailIcon />}    label="Email"      value={email} />
                                     <InfoRow icon={<SchoolIcon />}  label="Department" value={details?.department || "—"} />
                                     <InfoRow icon={<WorkIcon />}    label="Position"   value={details?.position || "—"} />
+                                    <PasswordRow />
                                 </Box>
 
                                 <Stack direction="row" spacing={1.5} sx={{ mt: 3 }}>

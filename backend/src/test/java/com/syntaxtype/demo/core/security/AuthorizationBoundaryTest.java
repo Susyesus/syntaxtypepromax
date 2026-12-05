@@ -9,6 +9,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
@@ -37,6 +38,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
+@ActiveProfiles("test")
 class AuthorizationBoundaryTest {
 
     private static final long ALICE = 101L;   // the caller
@@ -183,6 +185,30 @@ class AuthorizationBoundaryTest {
                     .param("newWpm", "999")
                     .with(as(ALICE, Role.STUDENT)));
         }
+
+        @Test
+        void studentCannotExportEveryonesPerDrillDetail() throws Exception {
+            // The per-drill export carries every participant's name, section and
+            // miss pattern — a cohort-wide research dataset, not the caller's own.
+            assertForbidden(get("/api/analytics/drills.csv").with(as(ALICE, Role.STUDENT)));
+        }
+
+        @Test
+        void teacherCanExportPerDrillDetail() throws Exception {
+            assertNotForbidden(get("/api/analytics/drills.csv").with(as(ALICE, Role.TEACHER)));
+        }
+
+        @Test
+        void studentCannotExportEveryonesSessions() throws Exception {
+            // Every participant's sessions with names and sections: the same
+            // cohort-wide research dataset as the per-drill export.
+            assertForbidden(get("/api/analytics/sessions.csv").with(as(ALICE, Role.STUDENT)));
+        }
+
+        @Test
+        void teacherCanExportSessions() throws Exception {
+            assertNotForbidden(get("/api/analytics/sessions.csv").with(as(ALICE, Role.TEACHER)));
+        }
     }
 
     @Nested
@@ -218,6 +244,62 @@ class AuthorizationBoundaryTest {
             assertNotForbidden(get("/api/student-achievements/by-student")
                     .param("studentId", String.valueOf(ALICE))
                     .with(as(ALICE, Role.STUDENT)));
+        }
+    }
+
+    @Nested
+    @DisplayName("Game content is readable by players but writable only by staff")
+    class GameContentAuthoring {
+
+        @Test
+        void studentCanLoadDrillsForTheirRound() throws Exception {
+            // The games fetch their content through this endpoint, so a student
+            // must be able to read it or every round falls back to built-ins.
+            assertNotForbidden(get("/api/game-content")
+                    .param("game", "SNIPER").param("bank", "PRACTICE")
+                    .with(as(ALICE, Role.STUDENT)));
+        }
+
+        @Test
+        void studentCannotAuthorADrill() throws Exception {
+            assertForbidden(post("/api/game-content")
+                    .contentType("application/json")
+                    .content("{\"game\":\"SNIPER\",\"bank\":\"TEST\",\"itemType\":\"DRILL\",\"payload\":\"{}\"}")
+                    .with(as(ALICE, Role.STUDENT)));
+        }
+
+        @Test
+        void studentCannotEditAnExistingDrill() throws Exception {
+            assertForbidden(put("/api/game-content/1")
+                    .contentType("application/json")
+                    .content("{\"game\":\"SNIPER\",\"bank\":\"TEST\",\"itemType\":\"DRILL\",\"payload\":\"{}\"}")
+                    .with(as(ALICE, Role.STUDENT)));
+        }
+
+        @Test
+        void studentCannotRemoveADrill() throws Exception {
+            assertForbidden(delete("/api/game-content/1").with(as(ALICE, Role.STUDENT)));
+        }
+
+        @Test
+        void studentCannotBulkImportContent() throws Exception {
+            assertForbidden(post("/api/game-content/import")
+                    .contentType("application/json").content("[]")
+                    .with(as(ALICE, Role.STUDENT)));
+        }
+
+        @Test
+        void studentCannotListDeactivatedContent() throws Exception {
+            assertForbidden(get("/api/game-content/manage")
+                    .param("game", "SNIPER")
+                    .with(as(ALICE, Role.STUDENT)));
+        }
+
+        @Test
+        void teacherCanAuthor() throws Exception {
+            assertNotForbidden(get("/api/game-content/manage")
+                    .param("game", "SNIPER")
+                    .with(as(ALICE, Role.TEACHER)));
         }
     }
 

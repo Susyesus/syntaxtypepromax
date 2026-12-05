@@ -32,8 +32,10 @@ import RefreshIcon from '@mui/icons-material/Refresh';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import PersonRemoveIcon from '@mui/icons-material/PersonRemove';
+import LockResetIcon from '@mui/icons-material/LockReset';
 import { authFetch } from '../../../shared/api/authFetch';
 import { API_BASE } from '../../../shared/api/client';
+import ResetPasswordDialog from '../../account/components/ResetPasswordDialog';
 
 const gradientText = {
     background: 'linear-gradient(90deg, #C8456D 0%, #E78AAC 50%, #FFC700 100%)',
@@ -48,6 +50,15 @@ const fullName = (s) =>
     s.user?.username ||
     s.universityEmail ||
     `Student #${s.studentId}`;
+
+// A student's id is their user id (the profile shares the account's key).
+const accountIdOf = (s) => s.user?.userId ?? s.studentId;
+
+const resetTargetOf = (s) => ({
+    userId: accountIdOf(s),
+    username: s.user?.username,
+    name: [s.firstName, s.lastName].filter(Boolean).join(' ').trim(),
+});
 
 const errorMessage = async (res, fallback) => {
     try {
@@ -71,6 +82,7 @@ const TeacherClasses = () => {
     const [creating, setCreating] = useState(false);
 
     const [roster, setRoster] = useState(null); // { classroom, students, loading }
+    const [resetting, setResetting] = useState(null);
     const [toast, setToast] = useState(null);   // { severity, message }
     const [needsProfile, setNeedsProfile] = useState(false);
 
@@ -169,6 +181,16 @@ const TeacherClasses = () => {
         } catch {
             notify('error', 'Network error while removing the student.');
         }
+    };
+
+    // Until they choose their own, the roster shows they're on a temporary password.
+    const markTemporary = ({ userId }) => {
+        setRoster((r) => r && {
+            ...r,
+            students: r.students.map((s) => (
+                accountIdOf(s) === userId ? { ...s, user: { ...s.user, tempPassword: true } } : s
+            )),
+        });
     };
 
     const deleteClass = async (cls) => {
@@ -369,9 +391,18 @@ const TeacherClasses = () => {
                                             size="small"
                                             sx={{ fontWeight: 700 }}
                                         />
-                                        <Button size="small" onClick={() => openRoster(cls)}>
-                                            View roster
-                                        </Button>
+                                        <Stack direction="row" spacing={1}>
+                                            <Button size="small" onClick={() => openRoster(cls)}>
+                                                View roster
+                                            </Button>
+                                            <Button
+                                                size="small"
+                                                variant="contained"
+                                                onClick={() => navigate(`/teacher/classes/${cls.classroomId}/challenges`)}
+                                            >
+                                                Challenges
+                                            </Button>
+                                        </Stack>
                                     </Stack>
                                 </CardContent>
                             </Card>
@@ -397,15 +428,30 @@ const TeacherClasses = () => {
                                 <TableRow>
                                     <TableCell>Student</TableCell>
                                     <TableCell>Course</TableCell>
-                                    <TableCell align="right">Remove</TableCell>
+                                    <TableCell align="right">Actions</TableCell>
                                 </TableRow>
                             </TableHead>
                             <TableBody>
                                 {roster.students.map((s) => (
                                     <TableRow key={s.studentId}>
-                                        <TableCell sx={{ fontWeight: 600 }}>{fullName(s)}</TableCell>
+                                        <TableCell sx={{ fontWeight: 600 }}>
+                                            {fullName(s)}
+                                            {s.user?.tempPassword && (
+                                                <Chip label="Temporary password" size="small" color="warning" variant="outlined" sx={{ ml: 1 }} />
+                                            )}
+                                        </TableCell>
                                         <TableCell sx={{ color: 'text.secondary' }}>{s.course || '—'}</TableCell>
-                                        <TableCell align="right">
+                                        <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                                            <Tooltip title="Reset password">
+                                                <IconButton
+                                                    size="small"
+                                                    aria-label={`Reset password for ${fullName(s)}`}
+                                                    onClick={() => setResetting(resetTargetOf(s))}
+                                                    sx={{ color: 'text.secondary' }}
+                                                >
+                                                    <LockResetIcon fontSize="small" />
+                                                </IconButton>
+                                            </Tooltip>
                                             <Tooltip title="Remove from class">
                                                 <IconButton size="small" onClick={() => removeStudent(s.studentId)} sx={{ color: 'text.secondary' }}>
                                                     <PersonRemoveIcon fontSize="small" />
@@ -426,6 +472,8 @@ const TeacherClasses = () => {
                     <Button onClick={() => setRoster(null)}>Close</Button>
                 </DialogActions>
             </Dialog>
+
+            <ResetPasswordDialog account={resetting} onClose={() => setResetting(null)} onReset={markTemporary} />
 
             <Snackbar
                 open={!!toast}

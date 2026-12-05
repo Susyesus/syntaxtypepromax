@@ -3,11 +3,25 @@ import { useNavigate } from "react-router-dom";
 import { API_BASE } from "../../../shared/api/client";
 import { authFetch } from "../../../shared/api/authFetch";
 import { useScoreSubmission } from "../../../shared/hooks/useScoreSubmission";
-import { buildChallengeForMode } from "../data/fallingBanks";
+import { buildChallengeForMode, practiceBank, testBank } from "../data/fallingBanks";
+import { bugInjectionChance, getBugInjectionConfig } from "../data/bugInjectionConfig";
+import {
+    BASE_FALL_RATE, BUGGY_LINE_CHANCE, DIFFICULTY_FALL_RAMP, LINE_CHANCE_GROWTH,
+    LINE_CHANCE_MAX, LINE_FALL_MUL, LINE_PHASE_START, MAX_KEYWORD_SUPPRESSION,
+    SEQ_CHANCE_MAX, SEQ_PHASE_START, SPAWN_INTERVAL_MS,
+} from "../data/fallingTuning";
+import { buildFixedTestSchedule, fallingTestSetId } from "../data/fallingTestSchedule";
+import {
+    bugCategoryOf, emptyBugMisses, MISSPELLING_CATEGORY, OTHER_BUG,
+} from "../data/bugCategories";
+import { eraseTyped, matchingWord, SWALLOWED_KEYS } from "../data/typedInput";
+import { useGameBanks } from "../../../shared/api/useGameBanks";
+import { useKeystrokeFocusGuard } from "../../../shared/hooks/useKeystrokeFocusGuard";
 import ModePickerCard from "../../../shared/assessment/ModePickerCard";
 import {
-    MODE, GAME, MODE_META, canStartMode, recordAttempt, getHighLow, getRemark,
+    MODE, GAME, MODE_META, canStartMode, recordAttempt, getHighLow, getRemark, nextStepMessage,
 } from "../../../shared/assessment/modes";
+import { sessionCounts, sessionSeconds } from "../../../shared/assessment/sessionCounts";
 import {
     Box,
     Card,
@@ -44,23 +58,7 @@ const gradientText = {
 };
 
 const GAME_HEIGHT_BASE = 600; // baseline; CSS clamp scales it
-const BASE_FALL_RATE = 7; // % per second at speed=1
 const PB_PREFIX = "fall:best:";
-
-// Difficulty ramp: after this fraction of the game has elapsed, full code lines
-// begin to drop. The chance ramps with continued progress, so the back half of
-// the round is meaningfully harder than the start.
-const LINE_PHASE_START = 0.4;
-const LINE_CHANCE_MAX = 0.35;
-const LINE_CHANCE_GROWTH = 0.7;
-const LINE_FALL_MUL = 0.55;
-const DIFFICULTY_FALL_RAMP = 0.5;
-// Keyword suppression: once line phase begins, keyword spawn probability shrinks
-// linearly, reaching MAX_KEYWORD_SUPPRESSION (85%) at round end so the screen
-// isn't cluttered with keywords while code lines and sequence blocks are active.
-const MAX_KEYWORD_SUPPRESSION = 0.85;
-// Sequence blocks start dropping after SEQ_PHASE_START fraction of the round.
-const SEQ_PHASE_START = 0.65;
 
 // Built-in code-line pool. Used when a challenge doesn't define its own lines.
 const DEFAULT_CODE_LINES = [
@@ -137,7 +135,6 @@ const FallingTypingTest = () => {
 
     // Final stats
     const [finalStats, setFinalStats] = useState(null);
-    const [showSubmitButton, setShowSubmitButton] = useState(false);
 
     // Refs (animation + counters)
     const fallingWordsRef = useRef([]);
@@ -153,7 +150,9 @@ const FallingTypingTest = () => {
     const totalCharsRef = useRef(0);
     const wordsCaughtRef = useRef(0);
     const wordsMissedRef = useRef(0);
-    const wrongWordsTypedRef = useRef(0);
+    const bugsFixedRef = useRef(0);
+    // Bugs that fell without being fixed, by error category (bugCategories.js).
+    const bugMissesRef = useRef(emptyBugMisses());
     const bugPhaseStartedRef = useRef(false);
     const linePhaseStartedRef = useRef(false);
     const seqPhaseStartedRef = useRef(false);
@@ -170,6 +169,17 @@ const FallingTypingTest = () => {
     const speedRef = useRef(1);
     const inputRef = useRef("");
     const hiddenInputRef = useRef(null);
+    // Times the typing input lost focus this round, sent with the score
+    // (SDD 10.3).
+    const focusLossesRef = useRef(0);
+
+    // Focus the capture textarea WITHOUT scrolling. That textarea is 1x1,
+    // opacity 0 and absolutely positioned, and a bare focus() scrolls it into
+    // view — which yanked the page upward every time the player clicked the
+    // falling-code area. preventScroll keeps the caret without moving the page.
+    const focusInput = useCallback(() => {
+        hiddenInputRef.current?.focus({ preventScroll: true });
+    }, []);
     const gameOverRef = useRef(false);
     const scoreRef = useRef(0);
     const gameDurationRef = useRef(60);
@@ -178,13 +188,20 @@ const FallingTypingTest = () => {
     const modeRef = useRef(null);
     const submitScoreRef = useRef(null);
 
+    // Pre/Post-Test: the fixed schedule of what falls and when, how much of it
+    // has dropped, and the set label sent with the score. Null in Practice.
+    const scheduleRef = useRef(null);
+    const scheduleIdxRef = useRef(0);
+    const testSetRef = useRef(null);
+    const [fixedTest, setFixedTest] = useState(false);
+
     // Keep refs in sync with state used by endGame.
     useEffect(() => { scoreRef.current = score; }, [score]);
     useEffect(() => { gameDurationRef.current = gameDuration; }, [gameDuration]);
     useEffect(() => { selectedChallengeRef.current = selectedChallenge; }, [selectedChallenge]);
     useEffect(() => { modeRef.current = mode; }, [mode]);
 
-    const { submitScore, isSubmitting, submitMessage, submitSuccess, snackbarOpen, setSnackbarOpen } =
+    const { submitScore, submitMessage, submitSeverity, snackbarOpen, setSnackbarOpen } =
         useScoreSubmission();
 
     // Must come after submitScore is declared.
@@ -255,26 +272,54 @@ const FallingTypingTest = () => {
         const challengeLines = (c.codeLines || c.lines || [])
             .map((l) => String(l).trim())
             .filter(Boolean);
-        const normPair = (w) => {
-            if (typeof w === "string") { const s = w.trim(); return s ? { buggy: s, correct: s } : null; }
-            if (w && w.buggy && w.correct) return { buggy: String(w.buggy).trim(), correct: String(w.correct).trim() };
+        // Bug pairs keep their error category; `fallback` is used when the
+        // entry carries none.
+        const normPair = (fallback) => (w) => {
+            if (typeof w === "string") {
+                const s = w.trim();
+                return s ? { buggy: s, correct: s, category: bugCategoryOf(null, fallback) } : null;
+            }
+            if (w && w.buggy && w.correct) {
+                return {
+                    buggy: String(w.buggy).trim(),
+                    correct: String(w.correct).trim(),
+                    category: bugCategoryOf(w, fallback),
+                };
+            }
             return null;
         };
         wordPoolsRef.current = {
             correct: (c.words || []).map((w) => String(w).trim()).filter(Boolean),
-            wrong:   (c.wrongWords || []).map(normPair).filter(Boolean),
+            wrong:   (c.wrongWords || []).map(normPair(MISSPELLING_CATEGORY)).filter(Boolean),
             lines:   challengeLines.length > 0 ? challengeLines : DEFAULT_CODE_LINES,
             // Full-line bug pairs: { buggy, correct } where both are complete C statements.
-            buggyLines: (c.buggyLines || []).map(normPair).filter(Boolean),
+            buggyLines: (c.buggyLines || []).map(normPair(OTHER_BUG)).filter(Boolean),
             // Sequence blocks: arrays of 2–3 lines that must be typed in execution order.
             sequenceBlocks: (c.sequenceBlocks || []).filter((b) => Array.isArray(b) && b.length >= 2),
         };
 
+        scheduleRef.current = c.fixedSchedule
+            ? buildFixedTestSchedule(wordPoolsRef.current, { duration: dur, speed: spd })
+            : null;
+        scheduleIdxRef.current = 0;
+        testSetRef.current = scheduleRef.current ? fallingTestSetId(scheduleRef.current) : null;
+        setFixedTest(!!scheduleRef.current);
+
         setPersonalBest(loadPB(c.challengeId || c.id));
         resetGameState(dur, ml, useL);
         setView("playing");
-        setTimeout(() => hiddenInputRef.current?.focus(), 50);
+        setTimeout(focusInput, 50);
     };
+
+    // Faculty-authored bug templates, falling back to the built-in ones
+    // (Objective 4.2). Only the buggyLines pool is authorable — the word and
+    // code-line pools drive typing speed rather than error detection, so leaving
+    // them fixed keeps the Bug Smasher measure comparable across participants
+    // even if a teacher edits the templates mid-study.
+    const bugTemplates = useGameBanks(
+        "FALLING", "BUGGY_LINE", practiceBank.buggyLines, testBank.buggyLines, 4);
+    const authoredBugTemplates = (m) =>
+        (m === "PRACTICE" ? bugTemplates.practice : bugTemplates.test);
 
     // Mode picker → either drop into the default mode-built challenge (the
     // common case) or open the challenge browser so the student can pick from
@@ -282,7 +327,11 @@ const FallingTypingTest = () => {
     const onPickMode = (m) => {
         if (!canStartMode(GAME.FALLING, m)) return;
         setMode(m);
-        startChallenge(buildChallengeForMode(m));
+        // Faculty-authored bug templates replace the built-in ones when the
+        // database holds them; every other pool keeps its built-in bank.
+        startChallenge(buildChallengeForMode(m, {
+            buggyLines: authoredBugTemplates(m),
+        }));
     };
     const openChallengePicker = (m) => {
         if (!canStartMode(GAME.FALLING, m)) return;
@@ -309,7 +358,6 @@ const FallingTypingTest = () => {
         setActiveWordId(null);
         setFlash(null);
         setFinalStats(null);
-        setShowSubmitButton(false);
 
         fallingWordsRef.current = [];
         wordIdCounter.current = 0;
@@ -323,7 +371,8 @@ const FallingTypingTest = () => {
         totalCharsRef.current = 0;
         wordsCaughtRef.current = 0;
         wordsMissedRef.current = 0;
-        wrongWordsTypedRef.current = 0;
+        bugsFixedRef.current = 0;
+        bugMissesRef.current = emptyBugMisses();
         bugPhaseStartedRef.current = false;
         setBugPhaseAlert(false);
         linePhaseStartedRef.current = false;
@@ -338,8 +387,12 @@ const FallingTypingTest = () => {
         livesRef.current = useL ? ml : Infinity;
         isPausedRef.current = false;
         inputRef.current = "";
+        focusLossesRef.current = 0;
         gameOverRef.current = false;
     };
+
+    // Milliseconds of play so far, pauses excluded.
+    const playedMs = () => performance.now() - gameStartedAtRef.current - pausedAccumRef.current;
 
     // ─── Game over ────────────────────────────────────────────────────────────
     const endGame = useCallback(() => {
@@ -348,7 +401,10 @@ const FallingTypingTest = () => {
         if (animationRef.current) cancelAnimationFrame(animationRef.current);
 
         const totalCorrect = wordsCaughtRef.current;
-        const elapsedSec = Math.max(1, gameDurationRef.current);
+        // The time actually played: the full timer, or less when a Practice
+        // round ends early on lives. WPM used the full timer even then.
+        const roundMs = Math.min(gameDurationRef.current * 1000, playedMs());
+        const elapsedSec = Math.max(1, roundMs / 1000);
         const charsTyped = totalCharsRef.current;
         const wpm = Math.round((charsTyped / 5) / (elapsedSec / 60));
         const accuracy = totalCharsRef.current > 0
@@ -360,7 +416,7 @@ const FallingTypingTest = () => {
             accuracy,
             wordsCaught: totalCorrect,
             wordsMissed: wordsMissedRef.current,
-            wrongTyped: wrongWordsTypedRef.current,
+            bugsFixed: bugsFixedRef.current,
             bestStreak: bestStreakRef.current,
             linesCaught: linesCaughtRef.current,
             linesMissed: linesMissedRef.current,
@@ -396,31 +452,56 @@ const FallingTypingTest = () => {
         }
 
         // Auto-submit to backend so XP, leaderboard, and badges are always awarded.
-        submitScoreRef.current?.("FALLING_WORDS", {
+        // Bug Smasher has its own category (SRS v3.0 T1.1); until December 2026
+        // these sessions were saved as FALLING_WORDS.
+        submitScoreRef.current?.("BUG_SMASHER", {
             wpm: stats.wpm,
             accuracy: stats.accuracy,
             score: stats.score,
             modeType: m,                                        // PRE_TEST / PRACTICE / POST_TEST / null
-            correctCount: stats.wordsCaught,                     // bugs/words cleared correctly
-            totalCount: stats.wordsCaught + wordsMissedRef.current, // items seen
-            errorCount: stats.wrongTyped + stats.linesMissed,    // wrong fixes + missed lines
+            ...sessionCounts(stats.wordsCaught, stats.wordsMissed), // items cleared, missed
+            timeSpent: sessionSeconds(roundMs),
+            testSet: testSetRef.current,                         // fixed Pre/Post set; null in Practice
+            bugMisses: { ...bugMissesRef.current },             // missed bugs by error category
+            focusLosses: focusLossesRef.current,
         });
 
         setFinalStats(stats);
-        setShowSubmitButton(false);
         setView("gameover");
     }, []);
 
     // ─── Spawn logic ──────────────────────────────────────────────────────────
     // Bug Bash phase: bug words don't start dropping until the player has caught
     // a few correct words. The probability ramps up after the threshold so the
-    // game feels progressively harder.
-    const BUG_PHASE_THRESHOLD = 5;
+    // game feels progressively harder. Both the threshold and the 15-40% rate
+    // band live in bugInjectionConfig so they can be tuned without editing this
+    // component — see Objective 1.1.
+    const BUG_PHASE_THRESHOLD = getBugInjectionConfig().unlockAfterWords;
 
     // Elapsed-time progress in [0, 1] — used to ramp difficulty.
     const getProgress = () => {
-        const elapsed = (performance.now() - gameStartedAtRef.current - pausedAccumRef.current) / 1000;
+        const elapsed = playedMs() / 1000;
         return Math.min(1, Math.max(0, elapsed / Math.max(1, gameDurationRef.current)));
+    };
+
+    // Phase banners, each shown once per round.
+    const announceBugPhase = () => {
+        if (bugPhaseStartedRef.current) return;
+        bugPhaseStartedRef.current = true;
+        setBugPhaseAlert(true);
+        setTimeout(() => setBugPhaseAlert(false), 2500);
+    };
+    const announceLinePhase = () => {
+        if (linePhaseStartedRef.current) return;
+        linePhaseStartedRef.current = true;
+        setLinePhaseAlert(true);
+        setTimeout(() => setLinePhaseAlert(false), 2500);
+    };
+    const announceSeqPhase = () => {
+        if (seqPhaseStartedRef.current) return;
+        seqPhaseStartedRef.current = true;
+        setSeqPhaseAlert(true);
+        setTimeout(() => setSeqPhaseAlert(false), 3000);
     };
 
     const trySpawn = () => {
@@ -429,26 +510,16 @@ const FallingTypingTest = () => {
 
         const caught = wordsCaughtRef.current;
         const bugPhaseUnlocked = caught >= BUG_PHASE_THRESHOLD;
-        const wrongChance = bugPhaseUnlocked
-            ? Math.min(0.30, 0.15 + (caught - BUG_PHASE_THRESHOLD) * 0.008)
-            : 0;
+        const wrongChance = bugInjectionChance(caught);
 
-        if (bugPhaseUnlocked && !bugPhaseStartedRef.current && pools.wrong.length > 0) {
-            bugPhaseStartedRef.current = true;
-            setBugPhaseAlert(true);
-            setTimeout(() => setBugPhaseAlert(false), 2500);
-        }
+        if (bugPhaseUnlocked && pools.wrong.length > 0) announceBugPhase();
 
         const progress = getProgress();
         const linesAvailable = (pools.lines || []).length > 0;
         // Any line (solo or grouped) already in flight?
         const anyLineInFlight = fallingWordsRef.current.some((w) => w.isLine);
 
-        if (linesAvailable && progress >= LINE_PHASE_START && !linePhaseStartedRef.current) {
-            linePhaseStartedRef.current = true;
-            setLinePhaseAlert(true);
-            setTimeout(() => setLinePhaseAlert(false), 2500);
-        }
+        if (linesAvailable && progress >= LINE_PHASE_START) announceLinePhase();
 
         const lineChance = (linesAvailable && progress >= LINE_PHASE_START && !anyLineInFlight)
             ? Math.min(LINE_CHANCE_MAX, (progress - LINE_PHASE_START) * LINE_CHANCE_GROWTH)
@@ -458,7 +529,7 @@ const FallingTypingTest = () => {
             // ── Line / sequence block spawn ───────────────────────────────────
             const seqAvailable = (pools.sequenceBlocks || []).length > 0;
             const seqChance = seqAvailable && progress >= SEQ_PHASE_START
-                ? Math.min(0.45, ((progress - SEQ_PHASE_START) / (1 - SEQ_PHASE_START)) * 0.45)
+                ? Math.min(SEQ_CHANCE_MAX, ((progress - SEQ_PHASE_START) / (1 - SEQ_PHASE_START)) * SEQ_CHANCE_MAX)
                 : 0;
 
             if (Math.random() < seqChance) {
@@ -480,6 +551,7 @@ const FallingTypingTest = () => {
                     x:        xPos[i],
                     y:        0,
                     isCorrect: typeof line === "string",
+                    bugCategory: typeof line === "string" ? null : bugCategoryOf(line),
                     isLine:   true,
                     groupId,
                     seqOrder: i,
@@ -487,12 +559,7 @@ const FallingTypingTest = () => {
                 }));
 
                 sequenceProgressRef.current[groupId] = 0;
-
-                if (!seqPhaseStartedRef.current) {
-                    seqPhaseStartedRef.current = true;
-                    setSeqPhaseAlert(true);
-                    setTimeout(() => setSeqPhaseAlert(false), 3000);
-                }
+                announceSeqPhase();
 
                 fallingWordsRef.current = [...fallingWordsRef.current, ...newLines];
                 return;
@@ -501,12 +568,13 @@ const FallingTypingTest = () => {
             // ── Single line (possibly buggy) ──────────────────────────────────
             const useBuggyLine = bugPhaseUnlocked &&
                 (pools.buggyLines || []).length > 0 &&
-                Math.random() < 0.30;
+                Math.random() < BUGGY_LINE_CHANCE;
 
-            let lineText, lineExpected, lineIsCorrect;
+            let lineText, lineExpected, lineIsCorrect, lineCategory = null;
             if (useBuggyLine) {
                 const entry = pools.buggyLines[Math.floor(Math.random() * pools.buggyLines.length)];
                 lineText = entry.buggy; lineExpected = entry.correct; lineIsCorrect = false;
+                lineCategory = bugCategoryOf(entry);
             } else {
                 const ln = pools.lines[Math.floor(Math.random() * pools.lines.length)];
                 lineText = ln; lineExpected = ln; lineIsCorrect = true;
@@ -520,7 +588,7 @@ const FallingTypingTest = () => {
             fallingWordsRef.current = [
                 ...fallingWordsRef.current,
                 { id: wordIdCounter.current++, text: lineText, expected: lineExpected,
-                  x: 50, y: 0, isCorrect: lineIsCorrect, isLine: true },
+                  x: 50, y: 0, isCorrect: lineIsCorrect, bugCategory: lineCategory, isLine: true },
             ];
             return;
         }
@@ -552,8 +620,53 @@ const FallingTypingTest = () => {
 
         fallingWordsRef.current = [
             ...fallingWordsRef.current,
-            { id: wordIdCounter.current++, text: display, expected, x, y: 0, isCorrect: !useWrong },
+            {
+                id: wordIdCounter.current++, text: display, expected, x, y: 0, isCorrect: !useWrong,
+                bugCategory: useWrong ? bugCategoryOf(entry, MISSPELLING_CATEGORY) : null,
+            },
         ];
+    };
+
+    // Pre/Post-Test: drop every scheduled item whose time has come. The clock is
+    // the round's own (pause-aware), so the same item appears at the same moment
+    // of the round for every student, whatever they have typed.
+    const spawnScheduled = () => {
+        const schedule = scheduleRef.current;
+        const elapsed = playedMs() / 1000;
+        while (scheduleIdxRef.current < schedule.length && schedule[scheduleIdxRef.current].at <= elapsed) {
+            const ev = schedule[scheduleIdxRef.current++];
+            if (ev.kind === "sequence") {
+                const groupId = `g${wordIdCounter.current}`;
+                const newLines = ev.lines.map((line, i) => ({
+                    id: wordIdCounter.current++,
+                    text: line.text,
+                    expected: line.expected,
+                    x: ev.xs[i],
+                    y: 0,
+                    isCorrect: line.isCorrect,
+                    bugCategory: line.category ?? null,
+                    isLine: true,
+                    groupId,
+                    seqOrder: i,
+                    seqTotal: ev.lines.length,
+                }));
+                sequenceProgressRef.current[groupId] = 0;
+                announceLinePhase();
+                announceSeqPhase();
+                fallingWordsRef.current = [...fallingWordsRef.current, ...newLines];
+                continue;
+            }
+            if (ev.kind === "line") announceLinePhase();
+            if (!ev.isCorrect) announceBugPhase();
+            fallingWordsRef.current = [
+                ...fallingWordsRef.current,
+                {
+                    id: wordIdCounter.current++, text: ev.text, expected: ev.expected,
+                    x: ev.x, y: 0, isCorrect: ev.isCorrect, isLine: ev.kind === "line",
+                    bugCategory: ev.category ?? null,
+                },
+            ];
+        }
     };
 
     // ─── Catch / penalize ─────────────────────────────────────────────────────
@@ -574,7 +687,7 @@ const FallingTypingTest = () => {
         setScore((s) => s + points);
         wordsCaughtRef.current += 1;
         if (word.isLine) linesCaughtRef.current += 1;
-        if (!word.isCorrect) wrongWordsTypedRef.current += 1;
+        if (!word.isCorrect) bugsFixedRef.current += 1;
         // Advance this group's sequence so the next line becomes interactive.
         if (word.groupId != null) {
             const next = (sequenceProgressRef.current[word.groupId] ?? 0) + 1;
@@ -628,67 +741,39 @@ const FallingTypingTest = () => {
     };
 
     // ─── Input handling ───────────────────────────────────────────────────────
-    const handleInputChange = (e) => {
+    // Takes the new typed text, whether the textarea changed, a key arrived
+    // while focus was elsewhere, or Backspace erased. A longer text is one
+    // keystroke; a shorter one only re-aims the highlight.
+    const applyInput = (value) => {
         if (gameOverRef.current || isPausedRef.current) return;
-        const value = e.target.value;
         const prevLen = inputRef.current.length;
         inputRef.current = value;
         setCurrentInput(value);
 
-        // Track keystrokes (added chars).
-        if (value.length > prevLen) {
-            const newChar = value[value.length - 1];
-            totalCharsRef.current += 1;
-
-            // Find a falling word whose EXPECTED text starts with the current input.
-            // Sequenced lines are only matchable when it's their turn.
-            const match = fallingWordsRef.current.find((w) => {
-                const target = w.expected || w.text;
-                if (!target.startsWith(value)) return false;
-                if (w.groupId != null) {
-                    const nextOrder = sequenceProgressRef.current[w.groupId] ?? 0;
-                    if (w.seqOrder !== nextOrder) return false;
-                }
-                return true;
-            });
-            if (match) {
-                const target = match.expected || match.text;
-                const expectedChar = target[value.length - 1];
-                if (newChar === expectedChar) correctCharsRef.current += 1;
-                setActiveWordId(match.id);
-                if (value === target) {
-                    catchWord(match);
-                    inputRef.current = "";
-                    setCurrentInput("");
-                    setActiveWordId(null);
-                }
-            } else {
-                setActiveWordId(null);
-            }
-        } else if (value === "") {
+        const match = value ? matchingWord(fallingWordsRef.current, value, sequenceProgressRef.current) : undefined;
+        if (value.length <= prevLen) {
+            setActiveWordId(match?.id ?? null);
+            return;
+        }
+        totalCharsRef.current += 1;
+        if (!match) {
+            setActiveWordId(null);
+            return;
+        }
+        const target = match.expected || match.text;
+        if (value[value.length - 1] === target[value.length - 1]) correctCharsRef.current += 1;
+        setActiveWordId(match.id);
+        if (value === target) {
+            catchWord(match);
+            inputRef.current = "";
+            setCurrentInput("");
             setActiveWordId(null);
         }
     };
 
-    const handleKeyDown = (e) => {
-        if ((e.ctrlKey || e.metaKey || e.altKey) && e.key.length === 1) e.preventDefault();
-        if (e.key === "Tab") e.preventDefault();
-        if (e.key === "Escape") {
-            e.preventDefault();
-            setIsPaused((p) => {
-                const next = !p;
-                isPausedRef.current = next;
-                if (next) pauseStartRef.current = performance.now();
-                else if (pauseStartRef.current) {
-                    pausedAccumRef.current += performance.now() - pauseStartRef.current;
-                    pauseStartRef.current = 0;
-                }
-                return next;
-            });
-        }
-    };
+    const handleInputChange = (e) => applyInput(e.target.value);
 
-    const togglePause = () => {
+    const flipPause = () => {
         setIsPaused((p) => {
             const next = !p;
             isPausedRef.current = next;
@@ -699,11 +784,53 @@ const FallingTypingTest = () => {
             }
             return next;
         });
-        hiddenInputRef.current?.focus();
     };
 
+    // Keys on the typing input, and, with `stray`, keys pressed while focus
+    // was somewhere else on the page, which the textarea never saw and which
+    // are typed here instead. Backspace is handled here rather than left to
+    // the browser (SDD 10.3), so it erases the same way wherever focus is.
+    const handleKeyDown = (e, stray = false) => {
+        const { key } = e;
+        if (key === "Escape") {
+            e.preventDefault();
+            flipPause();
+        } else if (key === "Backspace") {
+            e.preventDefault();
+            applyInput(eraseTyped(inputRef.current, e));
+        } else if (SWALLOWED_KEYS.has(key)) {
+            e.preventDefault();
+        } else if (key.length === 1 && (e.ctrlKey || e.metaKey || e.altKey)) {
+            e.preventDefault();
+        } else if (key.length === 1 && stray) {
+            e.preventDefault();
+            applyInput(inputRef.current + key);
+        }
+    };
+
+    useKeystrokeFocusGuard(hiddenInputRef, {
+        active: view === "playing" && !!selectedChallenge && !isPaused,
+        onFocusLoss: () => { focusLossesRef.current += 1; },
+        onStrayKey: (e) => handleKeyDown(e, true),
+    });
+
+    // A click in the round (the falling code, the typed-text box, the buttons)
+    // still clicks, but leaves focus on the typing input.
+    const keepTypingFocus = (e) => e.preventDefault();
+
+    const togglePause = () => {
+        flipPause();
+        focusInput();
+    };
+
+    // Every way back into a round — Play Again, Pick another, the challenge
+    // list — is held to the same limits as the mode picker, Practice included
+    // now that it has a cap. `mode` is null for an unassessed play, which has
+    // no limits.
+    const canPlayAnotherRound = () => !mode || canStartMode(GAME.FALLING, mode);
+
     const handleRestart = () => {
-        if (!selectedChallenge) return;
+        if (!selectedChallenge || !canPlayAnotherRound()) return;
         startChallenge(selectedChallenge);
     };
 
@@ -730,9 +857,11 @@ const FallingTypingTest = () => {
                 const progress = getProgress();
                 const difficultyMul = 1 + progress * DIFFICULTY_FALL_RAMP;
 
-                // Spawn
-                const spawnIntervalMs = (1800 / speedRef.current) / difficultyMul;
-                if (now - lastSpawnRef.current > spawnIntervalMs) {
+                // Spawn: Pre/Post-Test from the fixed schedule, Practice live.
+                const spawnIntervalMs = (SPAWN_INTERVAL_MS / speedRef.current) / difficultyMul;
+                if (scheduleRef.current) {
+                    spawnScheduled();
+                } else if (now - lastSpawnRef.current > spawnIntervalMs) {
                     trySpawn();
                     lastSpawnRef.current = now;
                 }
@@ -749,6 +878,11 @@ const FallingTypingTest = () => {
                         // because letting a whole line slip is a bigger deal.
                         wordsMissedRef.current += 1;
                         if (w.isLine) linesMissedRef.current += 1;
+                        if (!w.isCorrect) {
+                            const misses = bugMissesRef.current;
+                            const category = w.bugCategory ?? OTHER_BUG;
+                            misses[category] = (misses[category] ?? 0) + 1;
+                        }
                         streakRef.current = 0;
                         if (useLivesRef.current) {
                             livesLostThisFrame += w.isLine ? 2 : 1;
@@ -766,11 +900,13 @@ const FallingTypingTest = () => {
                 fallingWordsRef.current = updated;
                 setFallingWords(updated);
                 if (livesLostThisFrame > 0) {
-                    livesRef.current -= livesLostThisFrame;
+                    livesRef.current = Math.max(0, livesRef.current - livesLostThisFrame);
                     setLives(livesRef.current);
                     setStreak(0);
                     triggerFlash("#FF6B6B");
-                    if (livesRef.current <= 0) {
+                    // A test runs the full timer so every student sees the
+                    // whole schedule; only Practice ends when the lives do.
+                    if (livesRef.current <= 0 && !scheduleRef.current) {
                         endGame();
                         return;
                     }
@@ -792,8 +928,7 @@ const FallingTypingTest = () => {
         const interval = setInterval(() => {
             if (gameOverRef.current) return;
             if (isPausedRef.current) return;
-            const elapsedMs = performance.now() - gameStartedAtRef.current - pausedAccumRef.current;
-            const remaining = Math.max(0, Math.ceil(gameDurationRef.current - elapsedMs / 1000));
+            const remaining = Math.max(0, Math.ceil(gameDurationRef.current - playedMs() / 1000));
             setTimeLeft(remaining);
             if (remaining <= 0) {
                 endGame();
@@ -808,17 +943,6 @@ const FallingTypingTest = () => {
         const t = setTimeout(() => setFlash(null), 250);
         return () => clearTimeout(t);
     }, [flash]);
-
-    // ─── Submit score ─────────────────────────────────────────────────────────
-    const handleSubmitScore = async () => {
-        if (!finalStats) return;
-        const ok = await submitScore("FALLING_WORDS", {
-            wpm: finalStats.wpm,
-            accuracy: finalStats.accuracy,
-            score: finalStats.score,
-        });
-        if (ok) setShowSubmitButton(false);
-    };
 
     // ─── Render: word in game area ────────────────────────────────────────────
     const SEQ_BADGES = ["①", "②", "③"];
@@ -990,7 +1114,7 @@ const FallingTypingTest = () => {
                             return (
                                 <Box
                                     key={id}
-                                    onClick={() => startChallenge(c)}
+                                    onClick={() => { if (canPlayAnotherRound()) startChallenge(c); }}
                                     sx={{
                                         p: 2,
                                         borderRadius: 2,
@@ -1041,7 +1165,7 @@ const FallingTypingTest = () => {
 
     // ─── Render: playing view ────────────────────────────────────────────────
     const renderPlaying = () => (
-        <Stack spacing={3}>
+        <Stack spacing={3} onMouseDown={keepTypingFocus}>
             {/* Top stat bar */}
             <Box
                 sx={{
@@ -1088,6 +1212,11 @@ const FallingTypingTest = () => {
                                     )
                                 )}
                             </Stack>
+                            {fixedTest && lives <= 0 && (
+                                <Typography variant="caption" sx={{ display: "block", mt: 0.5, color: "text.secondary" }}>
+                                    Out of lives — the test keeps going until time runs out.
+                                </Typography>
+                            )}
                         </CardContent>
                     </Card>
                 )}
@@ -1103,7 +1232,7 @@ const FallingTypingTest = () => {
 
             {/* Game area */}
             <Box
-                onClick={() => hiddenInputRef.current?.focus()}
+                onClick={focusInput}
                 sx={{
                     position: "relative",
                     width: "100%",
@@ -1308,7 +1437,6 @@ const FallingTypingTest = () => {
                 value={currentInput}
                 onChange={handleInputChange}
                 onKeyDown={handleKeyDown}
-                autoFocus
                 autoCapitalize="off"
                 autoCorrect="off"
                 spellCheck={false}
@@ -1327,7 +1455,13 @@ const FallingTypingTest = () => {
 
             {/* Visible input indicator + controls */}
             <Stack direction={{ xs: "column", sm: "row" }} spacing={2} alignItems="center" justifyContent="space-between">
+                {/* Looks like a text field, so players click it to start typing.
+                    It only displays currentInput — the real input is the hidden
+                    textarea — so without this handler a click landed on a dead
+                    element and blurred the textarea, leaving the player unable
+                    to type at all. */}
                 <Box
+                    onClick={focusInput}
                     sx={{
                         flexGrow: 1,
                         minHeight: 48,
@@ -1341,6 +1475,7 @@ const FallingTypingTest = () => {
                         fontSize: "1.1rem",
                         color: "text.primary",
                         width: "100%",
+                        cursor: "text",
                     }}
                 >
                     {currentInput || (
@@ -1457,7 +1592,7 @@ const FallingTypingTest = () => {
                                 { label: "Caught", value: finalStats.wordsCaught, color: "#7BE093" },
                                 { label: "Missed", value: finalStats.wordsMissed, color: "#9B2E54" },
                                 { label: "Lines Cleared", value: finalStats.linesCaught, color: "#A78BFA" },
-                                { label: "Traps Hit", value: finalStats.wrongTyped, color: "#FF6B6B" },
+                                { label: "Bugs Fixed", value: finalStats.bugsFixed, color: "#FFC700" },
                                 { label: "Prev Best", value: personalBest?.score ?? "—", color: "#7C2D54" },
                             ].map((s) => (
                                 <Box key={s.label} sx={{ textAlign: "center" }}>
@@ -1472,29 +1607,17 @@ const FallingTypingTest = () => {
                         </Box>
 
                         <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
-                            {showSubmitButton && (
-                                <Button
-                                    variant="contained"
-                                    color="primary"
-                                    size="large"
-                                    onClick={handleSubmitScore}
-                                    disabled={isSubmitting}
-                                    startIcon={isSubmitting ? <CircularProgress size={18} color="inherit" /> : <EmojiEventsIcon />}
-                                >
-                                    {isSubmitting ? "Submitting…" : "Submit to Leaderboard"}
-                                </Button>
-                            )}
                             <Button
                                 variant="outlined" color="primary" size="large"
                                 startIcon={<RestartAltIcon />}
                                 onClick={handleRestart}
-                                disabled={mode && mode !== MODE.PRACTICE && !canStartMode(GAME.FALLING, mode)}
+                                disabled={!canPlayAnotherRound()}
                             >
                                 Play Again
                             </Button>
                             {/* Choosing a different challenge (difficulty) is Practice-only;
                                 Pre/Post-Tests use a sealed, standardized challenge. */}
-                            {mode === MODE.PRACTICE && (
+                            {mode === MODE.PRACTICE && canPlayAnotherRound() && (
                                 <Button variant="text" color="primary" size="large" onClick={handleBackToPicker}>
                                     Pick another
                                 </Button>
@@ -1512,9 +1635,9 @@ const FallingTypingTest = () => {
                                 View My Stats
                             </Button>
                         </Stack>
-                        {mode && mode !== MODE.PRACTICE && !canStartMode(GAME.FALLING, mode) && (
+                        {nextStepMessage(GAME.FALLING, mode) && (
                             <Typography variant="caption" sx={{ display: "block", color: "text.secondary" }}>
-                                No attempts remaining in {MODE_META[mode]?.label}. Switch to Practice to keep training.
+                                {nextStepMessage(GAME.FALLING, mode)}
                             </Typography>
                         )}
                     </Stack>
@@ -1560,7 +1683,7 @@ const FallingTypingTest = () => {
                 onClose={() => setSnackbarOpen(false)}
                 anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
             >
-                <Alert onClose={() => setSnackbarOpen(false)} severity={submitSuccess ? "success" : "error"} sx={{ width: "100%" }}>
+                <Alert onClose={() => setSnackbarOpen(false)} severity={submitSeverity} sx={{ width: "100%" }}>
                     {submitMessage}
                 </Alert>
             </Snackbar>
@@ -1593,7 +1716,8 @@ const FallingTypingTest = () => {
                         game={GAME.FALLING}
                         onPick={onPickMode}
                         title="Falling Code — pick a mode"
-                        subtitle="Practice has a wider, easier word pool and 5 lives. Pre/Post-Test use a sealed bank, 3 lives, and a tighter timer."
+                        subtitle="Practice has a wider, easier word pool and 5 lives. Pre/Post-Test use a sealed bank, 3 lives and a 60-second timer, and drop the same items at the same moments for everyone. A test always runs the full 60 seconds, even if your lives run out."
+                        ready={!bugTemplates.loading}
                     />
                 )}
                 {view === "picker" && renderPicker()}
