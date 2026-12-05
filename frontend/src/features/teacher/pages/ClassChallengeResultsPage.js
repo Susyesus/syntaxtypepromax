@@ -1,5 +1,6 @@
 // How a class did on one challenge: who played, each student's best attempt,
-// every attempt on request, and a CSV of it all.
+// every attempt on request, and a CSV of it all. A Translation challenge also
+// has every answer given, one row per question, as a second CSV.
 
 import React, { Fragment, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -12,9 +13,9 @@ import DownloadIcon from '@mui/icons-material/Download';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
 import { PageBackdrop } from '../../profile/components/profileShared';
-import { GAMES, getResults } from '../data/classChallenges';
+import { GAMES, getAnswersCsv, getResults } from '../data/classChallenges';
 import {
-    classSummary, csvFileName, formatDuration, resultsCsv, studentRows,
+    answersCsvFileName, classSummary, csvFileName, formatDuration, isFinished, resultsCsv, studentRows,
 } from '../data/challengeResults';
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -65,7 +66,7 @@ function AttemptHistory({ attempts }) {
                         <TableCell align="right">{a.score}</TableCell>
                         <TableCell>{result(a)}</TableCell>
                         <TableCell>{formatDuration(a.durationSeconds)}</TableCell>
-                        <TableCell>{when(a.submittedAt)}</TableCell>
+                        <TableCell>{isFinished(a) ? when(a.submittedAt) : `In progress · started ${when(a.submittedAt)}`}</TableCell>
                     </TableRow>
                 ))}
             </TableBody>
@@ -95,6 +96,7 @@ function StudentRow({ row }) {
                     <Stack direction="row" spacing={1} alignItems="center" sx={{ flexWrap: 'wrap', rowGap: 0.5 }}>
                         <Typography variant="body2" sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{row.name}</Typography>
                         {!row.enrolled && <Chip size="small" label="Left the class" variant="outlined" />}
+                        {row.inProgress && <Chip size="small" label="Round in progress" color="info" variant="outlined" />}
                     </Stack>
                     {row.username && row.username !== row.name && (
                         <Typography variant="caption" sx={{ color: 'text.secondary', overflowWrap: 'anywhere' }}>{row.username}</Typography>
@@ -103,8 +105,8 @@ function StudentRow({ row }) {
                 {played ? (
                     <>
                         <TableCell align="right">{row.attempts.length}</TableCell>
-                        <TableCell align="right" sx={{ fontWeight: 700 }}>{row.best.score}</TableCell>
-                        <TableCell sx={WIDE_ONLY}>{result(row.best)}</TableCell>
+                        <TableCell align="right" sx={{ fontWeight: 700 }}>{row.best ? row.best.score : '—'}</TableCell>
+                        <TableCell sx={WIDE_ONLY}>{row.best ? result(row.best) : 'Not finished yet'}</TableCell>
                         <TableCell sx={WIDE_ONLY}>{when(row.latest.submittedAt)}</TableCell>
                     </>
                 ) : (
@@ -136,6 +138,7 @@ export default function ClassChallengeResultsPage() {
     const [data, setData] = useState(null);
     const [loadState, setLoadState] = useState('loading');
     const [loadError, setLoadError] = useState('');
+    const [answersDownload, setAnswersDownload] = useState({ state: 'idle' });
 
     useEffect(() => {
         let cancelled = false;
@@ -156,6 +159,17 @@ export default function ClassChallengeResultsPage() {
     const summary = useMemo(() => classSummary(rows), [rows]);
     const challenge = data?.challenge;
     const game = challenge && GAMES[challenge.game];
+
+    const downloadAnswers = async () => {
+        setAnswersDownload({ state: 'loading' });
+        const res = await getAnswersCsv(classroomId, challengeId);
+        if (!res.ok) {
+            setAnswersDownload({ state: 'error', message: res.message });
+            return;
+        }
+        download(res.text, answersCsvFileName(challenge.title));
+        setAnswersDownload({ state: 'idle' });
+    };
 
     return (
         <Box sx={{ minHeight: '100vh', bgcolor: 'background.default', py: 4, px: { xs: 2, md: 4 }, position: 'relative', overflow: 'hidden' }}>
@@ -190,14 +204,31 @@ export default function ClassChallengeResultsPage() {
                                     {challenge.visible ? 'Visible to the class' : 'Hidden'}
                                 </Typography>
                             </Box>
-                            <Button
-                                variant="outlined" startIcon={<DownloadIcon />} sx={{ textTransform: 'none', flexShrink: 0 }}
-                                disabled={rows.length === 0}
-                                onClick={() => download(resultsCsv(rows), csvFileName(challenge.title))}
-                            >
-                                Download CSV
-                            </Button>
+                            <Stack direction="row" spacing={1} sx={{ flexShrink: 0, flexWrap: 'wrap', rowGap: 1 }}>
+                                <Button
+                                    variant="outlined" startIcon={<DownloadIcon />} sx={{ textTransform: 'none' }}
+                                    disabled={rows.length === 0}
+                                    onClick={() => download(resultsCsv(rows), csvFileName(challenge.title))}
+                                >
+                                    Download CSV
+                                </Button>
+                                {challenge.game === 'TRANSLATION' && (
+                                    <Button
+                                        variant="outlined" startIcon={<DownloadIcon />} sx={{ textTransform: 'none' }}
+                                        disabled={summary.attempts === 0 || answersDownload.state === 'loading'}
+                                        onClick={downloadAnswers}
+                                    >
+                                        {answersDownload.state === 'loading' ? 'Preparing answers…' : 'Download answers CSV'}
+                                    </Button>
+                                )}
+                            </Stack>
                         </Stack>
+
+                        {answersDownload.state === 'error' && (
+                            <Alert severity="error" sx={{ mb: 3 }} onClose={() => setAnswersDownload({ state: 'idle' })}>
+                                Couldn't download the answers. {answersDownload.message}
+                            </Alert>
+                        )}
 
                         {!challenge.visible && (
                             <Alert severity="info" sx={{ mb: 3 }}>
@@ -207,7 +238,7 @@ export default function ClassChallengeResultsPage() {
 
                         <Stack direction="row" sx={{ mb: 3, flexWrap: 'wrap', gap: 2 }}>
                             <Stat label="Played" value={`${summary.played} of ${summary.inClass}`} hint="students in the class" />
-                            <Stat label="Attempts" value={summary.attempts} />
+                            <Stat label="Attempts" value={summary.attempts} hint={summary.inProgress ? `${summary.inProgress} in progress` : null} />
                             <Stat label="Average best score" value={summary.averageBestScore ?? '—'} />
                             <Stat label="Average accuracy" value={summary.averageAccuracy == null ? '—' : `${summary.averageAccuracy}%`} hint="of each student's best attempt" />
                         </Stack>

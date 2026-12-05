@@ -11,13 +11,12 @@ import SchoolIcon from '@mui/icons-material/School';
 import { PageBackdrop } from '../../profile/components/profileShared';
 import { GAMES } from '../../teacher/data/classChallenges';
 import {
-    attemptsInfo, attemptsLabel, groupByClass, listEnrolledClasses, listMyChallenges, playState, plural,
+    attemptsLabel, groupByClass, listEnrolledClasses, listMyChallenges, playLabel, playState, plural,
 } from '../data/classChallenges';
 
 function ChallengeCard({ challenge, onPlay }) {
     const game = GAMES[challenge.game];
     const play = playState(challenge);
-    const { used } = attemptsInfo(challenge);
     return (
         <Card sx={{ borderLeft: `4px solid ${game?.color || '#999'}` }}>
             <CardContent sx={{ p: { xs: 2, md: 2.5 } }}>
@@ -44,9 +43,9 @@ function ChallengeCard({ challenge, onPlay }) {
                         <Button
                             variant="contained" startIcon={<PlayArrowIcon />} disabled={!play.canPlay}
                             onClick={onPlay} sx={{ textTransform: 'none' }}
-                            aria-label={`Play "${challenge.title}"`}
+                            aria-label={`${playLabel(challenge)} "${challenge.title}"`}
                         >
-                            {used > 0 ? 'Play again' : 'Play'}
+                            {playLabel(challenge)}
                         </Button>
                         {!play.canPlay && (
                             <Typography variant="caption" sx={{ display: 'block', color: 'text.secondary', mt: 0.5 }}>

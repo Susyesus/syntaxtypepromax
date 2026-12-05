@@ -10,8 +10,10 @@ import com.syntaxtype.demo.features.classroom.entity.ClassChallengeAnswer;
 import com.syntaxtype.demo.features.classroom.entity.ClassChallengeAttempt;
 import com.syntaxtype.demo.features.classroom.repository.ClassChallengeAnswerRepository;
 import com.syntaxtype.demo.features.classroom.repository.ClassChallengeAttemptRepository;
+import com.syntaxtype.demo.features.classroom.repository.ClassChallengeRepository;
 import com.syntaxtype.demo.features.translation.entity.CheckedAnswer;
 import com.syntaxtype.demo.features.user.entity.User;
+import com.syntaxtype.demo.features.user.repository.StudentRepository;
 import com.syntaxtype.demo.features.user.repository.UserRepository;
 import com.syntaxtype.demo.support.MutableClock;
 import com.syntaxtype.demo.support.TestAccounts;
@@ -81,6 +83,8 @@ class ClassChallengeRoundsTest {
     @Autowired private UserRepository userRepository;
     @Autowired private ClassChallengeAttemptRepository attemptRepository;
     @Autowired private ClassChallengeAnswerRepository answerRepository;
+    @Autowired private ClassChallengeRepository challengeRepository;
+    @Autowired private StudentRepository studentRepository;
 
     private User teacher;
     private User otherTeacher;
@@ -217,9 +221,22 @@ class ClassChallengeRoundsTest {
         return answer(who, id, round, 1, SECOND_WRONG);
     }
 
-    private ResultActions gameGraded(User who, long id) throws Exception {
+    private ResultActions oldPageSave(User who, long id) throws Exception {
         return send(post("/api/class-challenges/" + id + "/attempts"), who,
                 Map.of("score", 120, "correctCount", 2, "totalCount", 2, "accuracy", 100, "durationSeconds", 30));
+    }
+
+    /** A Translation attempt the old page graded and saved itself, as the rows from before rounds are. */
+    private long legacyAttempt(User who, long id) {
+        ClassChallengeAttempt attempt = new ClassChallengeAttempt();
+        attempt.setChallenge(challengeRepository.findById(id).orElseThrow());
+        attempt.setStudent(studentRepository.findByUser_UserId(who.getUserId()).orElseThrow());
+        attempt.setScore(120);
+        attempt.setCorrectCount(2);
+        attempt.setTotalCount(2);
+        attempt.setAccuracy(100);
+        attempt.setDurationSeconds(30);
+        return attemptRepository.save(attempt).getAttemptId();
     }
 
     private ClassChallengeAnswer stored(long round, int position) {
@@ -324,12 +341,49 @@ class ClassChallengeRoundsTest {
         }
 
         @Test
-        @DisplayName("counts attempts the game graded itself, which the old page still sends")
-        void gameGradedAttemptsCount() throws Exception {
+        @DisplayName("counts the attempts the old page saved before rounds")
+        void legacyAttemptsCount() throws Exception {
             long id = challenge(1);
-            gameGraded(student, id).andExpect(status().isOk()).andExpect(jsonPath("$.attemptsUsed").value(1));
+            legacyAttempt(student, id);
 
             start(student, id).andExpect(status().isConflict());
+        }
+
+        @Test
+        @DisplayName("is the only way to play now: the old page's own score is refused, with a reason")
+        void oldPageRefused() throws Exception {
+            long id = challenge(null);
+
+            oldPageSave(student, id).andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.message").value("Translation challenges are checked as you play now, "
+                            + "so this round couldn't be saved. Reload the page to play it again."));
+            assertThat(attemptRepository.findAll()).noneMatch(a -> a.getChallenge().getChallengeId() == id);
+            oldPageSave(outsider, id).andExpect(status().isNotFound());
+            oldPageSave(student, create(sniper())).andExpect(status().isOk());
+        }
+
+        @Test
+        @DisplayName("is needed for the answers: a student's view of the challenge has none")
+        void studentViewHasNoAnswers() throws Exception {
+            long id = challenge(null);
+            String raw = send(get("/api/class-challenges/" + id), student, null).andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString();
+            JsonNode first = objectMapper.readTree(raw).get("items").get(0);
+
+            assertThat(raw).doesNotContain(FIRST_RIGHT, "++count", SECOND_RIGHT, "solution", "acceptedVariants");
+            List<String> fields = new ArrayList<>();
+            first.fieldNames().forEachRemaining(fields::add);
+            assertThat(fields).containsExactlyInAnyOrder("prompt", "topic", "difficulty");
+            assertThat(first.get("prompt").asText()).isEqualTo("Add one to count.");
+            assertThat(first.get("topic").asText()).isEqualTo("operators");
+            assertThat(first.get("difficulty").asText()).isEqualTo("easy");
+            assertThat(objectMapper.readTree(raw).get("items").get(1).has("topic")).isFalse();
+
+            JsonNode teacherView = body(send(get("/api/classes/" + classId + "/challenges/" + id), teacher, null));
+            assertThat(teacherView.get("items").get(0).get("solution").asText()).isEqualTo(FIRST_RIGHT);
+            assertThat(teacherView.get("items").get(0).get("acceptedVariants").get(0).asText()).isEqualTo("++count;");
+            JsonNode sniperView = body(send(get("/api/class-challenges/" + create(sniper())), student, null));
+            assertThat(sniperView.get("items").get(0).get("answers").get(0).asText()).isEqualTo(";");
         }
 
         @Test
@@ -608,7 +662,7 @@ class ClassChallengeRoundsTest {
             assertThat(inPlay).containsEntry("finished", false).containsEntry("score", 130)
                     .containsEntry("correctCount", 1).containsEntry("totalCount", 1).containsEntry("accuracy", 100);
             assertThat(inPlay.get("submittedAt")).isNotNull();
-            gameGraded(classmate, id).andExpect(status().isOk());
+            legacyAttempt(classmate, id);
             String theirs = "$.students[?(@.username == '" + classmate.getUsername() + "')].attempts[0].finished";
             String withGraded = send(get(results), teacher, null).andReturn().getResponse().getContentAsString();
             assertThat((List<Object>) JsonPath.read(withGraded, theirs)).containsExactly(true);
@@ -708,10 +762,7 @@ class ClassChallengeRoundsTest {
         @DisplayName("isn't one when the game graded the attempt itself")
         void gameGradedIsNotARound() throws Exception {
             long id = challenge(null);
-            gameGraded(student, id).andExpect(status().isOk());
-            long attemptId = attemptRepository.findAll().stream()
-                    .filter(a -> a.getChallenge().getChallengeId() == id)
-                    .findFirst().orElseThrow().getAttemptId();
+            long attemptId = legacyAttempt(student, id);
 
             show(student, id, attemptId, 0).andExpect(status().isNotFound());
         }
@@ -879,7 +930,7 @@ class ClassChallengeRoundsTest {
         }
 
         @Test
-        @DisplayName("numbers each student's attempts, game-graded ones included, and labels every outcome")
+        @DisplayName("numbers each student's attempts, the old page's included, and labels every outcome")
         void attemptsAndLabels() throws Exception {
             long id = challenge(null);
             long first = round(student, id);
@@ -889,7 +940,7 @@ class ClassChallengeRoundsTest {
             answer(student, id, first, 1, SECOND_RIGHT);
             long second = round(student, id);
             show(student, id, second, 0).andExpect(status().isOk());
-            gameGraded(classmate, id).andExpect(status().isOk());
+            legacyAttempt(classmate, id);
             long theirs = round(classmate, id);
             answer(classmate, id, theirs, 0, FIRST_RIGHT);
 

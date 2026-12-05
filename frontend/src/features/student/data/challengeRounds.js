@@ -1,19 +1,17 @@
-// How a class challenge round plays. The study games keep their own engines and
-// banks untouched; a class round plays the teacher's questions once each, in the
-// teacher's order, so everyone in the class answers the same set.
+// How a Syntax Sniper class challenge round plays. The study games keep their own
+// engines and banks untouched; a class round plays the teacher's questions once
+// each, in the teacher's order, so everyone in the class answers the same set.
+// (Translation challenges are checked on the server: see challengeRoundsApi.js.)
 //
-// Each round is a pure reducer: keys, ticks and answers go in, the next state
-// comes out. The page only wires the keyboard and the clock to it.
-
-import { tokensEqual } from "../../../shared/utils/codeCompare";
+// The round is a pure reducer: keys and ticks go in, the next state comes out.
+// The page only wires the keyboard and the clock to it.
 
 export const TICK_SECONDS = 0.1;
 export const WRONG_KEY_PENALTY = 0.5;
 
-// Same base times as the games (25s a drill, 20s a prompt), stretched for
-// longer questions so a teacher's 10-blank drill is still winnable.
+// The game's base time (25s a drill), stretched for longer questions so a
+// teacher's 10-blank drill is still winnable.
 export const sniperSeconds = (item) => Math.max(25, 10 + 3 * item.answers.length);
-export const translationSeconds = (item) => Math.max(20, 10 + Math.ceil(item.solution.length / 2));
 
 const clearBonus = (timeLeft) => 50 + Math.round(timeLeft * 5);
 
@@ -93,42 +91,6 @@ export function sniperReducer(state, action) {
         case "tick": {
             const timeLeft = state.timeLeft - action.seconds;
             return timeLeft <= 0 ? finishSniperItem({ ...state, timeLeft: 0 }, false) : { ...state, timeLeft };
-        }
-        default:
-            return state;
-    }
-}
-
-// ── Translation Terminal ─────────────────────────────────────────────────
-
-function enterTranslationItem(state, index) {
-    if (index >= state.items.length) return { ...state, index, done: true };
-    return { ...state, index, timeLeft: translationSeconds(state.items[index]) };
-}
-
-function finishTranslationItem(state, correct, timedOut) {
-    return enterTranslationItem({
-        ...state,
-        score: state.score + (correct ? clearBonus(state.timeLeft) : 0),
-        results: [...state.results, { correct }],
-        feedback: { correct, timedOut, seq: state.results.length + 1 },
-    }, state.index + 1);
-}
-
-export const startTranslation = (items) =>
-    enterTranslationItem({ items, index: 0, score: 0, results: [], feedback: null, done: false }, 0);
-
-export function translationReducer(state, action) {
-    if (state.done) return state;
-    switch (action.type) {
-        case "submit": {
-            if (!action.answer.trim()) return state;
-            const correct = tokensEqual(state.items[state.index].solution, action.answer);
-            return finishTranslationItem(state, correct, false);
-        }
-        case "tick": {
-            const timeLeft = state.timeLeft - action.seconds;
-            return timeLeft <= 0 ? finishTranslationItem({ ...state, timeLeft: 0 }, false, true) : { ...state, timeLeft };
         }
         default:
             return state;

@@ -22,12 +22,8 @@ import {
 
 const HOW_TO_PLAY = {
     SNIPER: 'Each question is C code with blanks. Press the key for each missing character; there is no need to press Enter. Wrong keys cost half a second.',
-    TRANSLATION: 'Each question describes some C code in plain English. Type the code and press Enter. Spacing doesn\'t matter, but names, types and semicolons do. Copy and paste are turned off.',
+    TRANSLATION: 'Each question describes some C code in plain English. Type the code and press Enter. Spacing doesn\'t matter, but names, types and semicolons do. A wrong answer shows where it went wrong. Copy and paste are turned off.',
 };
-
-const ROUNDS = { SNIPER: SniperRound, TRANSLATION: TranslationRound };
-
-const questionLabel = (game, item) => (game === 'SNIPER' ? item.title : item.prompt);
 
 function Stat({ label, value }) {
     return (
@@ -41,6 +37,7 @@ function Stat({ label, value }) {
 function attemptLine(challenge) {
     const { used, max, remaining } = attemptsInfo(challenge);
     if (max == null) return 'Unlimited attempts';
+    if (challenge.openRound) return `Attempt ${used} of ${max}, in progress`;
     if (remaining === 0) return `All ${plural(max, 'attempt')} used`;
     return `Attempt ${used + 1} of ${max}`;
 }
@@ -124,16 +121,30 @@ export default function PlayClassChallenge() {
         setPhase('playing');
     };
 
-    const finish = useCallback((state) => {
+    // A Sniper round grades itself, and the page saves it.
+    const finishSniper = useCallback((state) => {
         const summary = roundSummary(state);
         const body = attemptBody(summary, (Date.now() - startedAt.current) / 1000);
-        setResult({ summary, results: state.results, body });
+        setResult({ summary, results: state.results, labels: state.items.map((item) => item.title), body });
         setPhase('finished');
         saveAttempt(body);
     }, [saveAttempt]);
 
+    // A Translation round was saved answer by answer as it was checked.
+    const finishChecked = useCallback(({ summary, results, questions }) => {
+        setResult({
+            summary: {
+                score: summary.score, correct: summary.correctCount, total: summary.totalCount, accuracy: summary.accuracy,
+            },
+            results,
+            labels: questions.map((q) => q.prompt),
+        });
+        setChallenge((c) => ({ ...c, attemptsUsed: summary.attemptsUsed, openRound: false }));
+        setSave({ state: 'saved' });
+        setPhase('finished');
+    }, []);
+
     const game = challenge && GAMES[challenge.game];
-    const Round = challenge && ROUNDS[challenge.game];
     const play = challenge ? playState(challenge) : { canPlay: false };
 
     return (
@@ -179,19 +190,28 @@ export default function PlayClassChallenge() {
                             <Typography variant="body2" sx={{ color: 'text.secondary', mb: 3 }}>
                                 {plural(challenge.itemCount, 'question')}, each with its own timer · {attemptLine(challenge)}
                             </Typography>
+                            {challenge.openRound && (
+                                <Alert severity="info" sx={{ mb: 2 }}>
+                                    You have a round in progress. Resume picks it up at the question you were on, at no
+                                    extra attempt. That question's timer kept running while you were away.
+                                </Alert>
+                            )}
                             {!play.canPlay && <Alert severity="info" sx={{ mb: 2 }}>{play.reason}</Alert>}
                             <Button
                                 variant="contained" size="large" startIcon={<PlayArrowIcon />}
-                                disabled={!play.canPlay || !Round} onClick={start} sx={{ textTransform: 'none' }}
+                                disabled={!play.canPlay} onClick={start} sx={{ textTransform: 'none' }}
                             >
-                                Start
+                                {challenge.openRound ? 'Resume' : 'Start'}
                             </Button>
                         </CardContent>
                     </Card>
                 )}
 
-                {phase === 'playing' && Round && (
-                    <Round key={round} items={challenge.items} onFinish={finish} />
+                {phase === 'playing' && challenge.game === 'SNIPER' && (
+                    <SniperRound key={round} items={challenge.items} onFinish={finishSniper} />
+                )}
+                {phase === 'playing' && challenge.game === 'TRANSLATION' && (
+                    <TranslationRound key={round} challengeId={challengeId} onFinish={finishChecked} />
                 )}
 
                 {phase === 'finished' && result && (
@@ -207,7 +227,7 @@ export default function PlayClassChallenge() {
                             <SaveStatus save={save} challenge={challenge} onRetry={() => saveAttempt(result.body)} />
 
                             <Stack component="ol" spacing={0.75} sx={{ pl: 0, m: 0, mb: 3, listStyle: 'none' }}>
-                                {challenge.items.map((item, i) => {
+                                {result.labels.map((label, i) => {
                                     const correct = result.results[i]?.correct;
                                     return (
                                         <Stack component="li" key={i} direction="row" spacing={1} alignItems="flex-start">
@@ -215,7 +235,7 @@ export default function PlayClassChallenge() {
                                                 ? <CheckCircleIcon fontSize="small" sx={{ color: '#3ecf6a', mt: '2px' }} titleAccess="Correct" />
                                                 : <CancelIcon fontSize="small" sx={{ color: '#ef4444', mt: '2px' }} titleAccess="Missed" />}
                                             <Typography variant="body2" sx={{ color: 'text.primary', minWidth: 0, overflowWrap: 'anywhere' }}>
-                                                {i + 1}. {questionLabel(challenge.game, item)}
+                                                {i + 1}. {label}
                                             </Typography>
                                         </Stack>
                                     );

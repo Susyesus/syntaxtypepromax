@@ -7,84 +7,16 @@
 // an empty round the export leaves out.
 
 import { authFetch } from "../../../shared/api/authFetch";
+import {
+    CALL_TIMEOUT_MS, START_TIMEOUT_MS, createRetryingPost,
+} from "../../../shared/api/retryingPost";
 
-// Render's free tier can take most of a minute to wake, and the first call of a
-// session is usually the start.
-export const START_TIMEOUT_MS = 60000;
-export const CALL_TIMEOUT_MS = 15000;
-export const RETRY_DELAYS_MS = [1000, 3000];
+export {
+    CALL_TIMEOUT_MS, RETRY_DELAYS_MS, RoundError, START_TIMEOUT_MS,
+} from "../../../shared/api/retryingPost";
 
-const RETRYABLE_STATUS = (status) => status === 408 || status === 425 || status === 429 || status >= 500;
-
-export class RoundError extends Error {
-    constructor(message, { status = null, retryable = false } = {}) {
-        super(message);
-        this.name = "RoundError";
-        this.status = status;
-        this.retryable = retryable;
-    }
-}
-
-const NETWORK_MESSAGE = "Couldn't reach the server. Check your connection and try again.";
-
-const serverMessage = async (res) => {
-    try {
-        const body = await res.json();
-        if (typeof body?.message === "string" && body.message.trim()) return body.message;
-    } catch {}
-    return null;
-};
-
-const failureFor = async (res) => {
-    if (res.status === 401 || res.status === 403) {
-        return new RoundError("Your sign-in has expired. Sign in again to keep playing.", { status: res.status });
-    }
-    if (RETRYABLE_STATUS(res.status)) {
-        return new RoundError(NETWORK_MESSAGE, { status: res.status, retryable: true });
-    }
-    return new RoundError((await serverMessage(res)) || "The server refused that.", { status: res.status });
-};
-
-const postOnce = async (fetchFn, path, body, timeoutMs) => {
-    const controller = typeof AbortController === "function" ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
-    try {
-        const res = await fetchFn(path, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(body),
-            signal: controller?.signal,
-        });
-        if (!res.ok) throw await failureFor(res);
-        try {
-            return await res.json();
-        } catch {
-            // A 200 that isn't the API's JSON didn't come from the API.
-            throw new RoundError(NETWORK_MESSAGE, { retryable: true });
-        }
-    } catch (e) {
-        if (e instanceof RoundError) throw e;
-        throw new RoundError(NETWORK_MESSAGE, { retryable: true });
-    } finally {
-        if (timer) clearTimeout(timer);
-    }
-};
-
-export const createTranslationApi = ({
-    fetchFn = authFetch,
-    sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-    retryDelaysMs = RETRY_DELAYS_MS,
-} = {}) => {
-    const post = async (path, body, timeoutMs) => {
-        for (let attempt = 0; ; attempt++) {
-            try {
-                return await postOnce(fetchFn, path, body, timeoutMs);
-            } catch (e) {
-                if (!e.retryable || attempt >= retryDelaysMs.length) throw e;
-                await sleep(retryDelaysMs[attempt]);
-            }
-        }
-    };
+export const createTranslationApi = (options = {}) => {
+    const post = createRetryingPost(options);
     const round = (attemptId) => `/api/translation/attempts/${encodeURIComponent(attemptId)}`;
 
     return {

@@ -17,6 +17,8 @@ export const LIMITS = {
     SNIPER_CODE: 1000,
     PROMPT: 300,
     SOLUTION: 300,
+    VARIANT: 300,
+    MAX_VARIANTS: 10,
     LINE: 200,
     CATEGORY: 60,
 };
@@ -58,7 +60,7 @@ export function blankItem(game) {
     switch (game) {
         case "SNIPER": return { title: "", code: "", answers: [], difficulty: "medium" };
         case "FALLING": return { buggy: "", correct: "", category: "" };
-        case "TRANSLATION": return { prompt: "", solution: "", difficulty: "medium" };
+        case "TRANSLATION": return { prompt: "", solution: "", acceptedVariants: [], difficulty: "medium" };
         default: throw new Error(`Unknown game: ${game}`);
     }
 }
@@ -77,6 +79,19 @@ function requiredText(value, max) {
     if (!v) return "Required.";
     if (v.length > max) return `At most ${max} characters.`;
     return null;
+}
+
+/**
+ * The other answers a Translation question accepts, as the server keeps them:
+ * trimmed, without blank lines, repeats, or a copy of the solution.
+ */
+export function cleanVariants(variants, solution) {
+    const kept = new Set();
+    for (const variant of variants || []) {
+        const v = text(variant);
+        if (v && v !== text(solution)) kept.add(v);
+    }
+    return [...kept];
 }
 
 function itemErrors(game, item) {
@@ -107,6 +122,11 @@ function itemErrors(game, item) {
     } else if (game === "TRANSLATION") {
         put("prompt", requiredText(item.prompt, LIMITS.PROMPT));
         put("solution", requiredText(item.solution, LIMITS.SOLUTION));
+        if ((item.acceptedVariants || []).some((v) => text(v).length > LIMITS.VARIANT)) {
+            errors.acceptedVariants = `Each answer must be at most ${LIMITS.VARIANT} characters.`;
+        } else if (cleanVariants(item.acceptedVariants, item.solution).length > LIMITS.MAX_VARIANTS) {
+            errors.acceptedVariants = `At most ${LIMITS.MAX_VARIANTS} other answers.`;
+        }
     }
     return errors;
 }
@@ -150,13 +170,16 @@ function cleanItem(game, item) {
             return { title: text(item.title), code: text(item.code), answers: [...(item.answers || [])], difficulty: item.difficulty };
         case "FALLING":
             return { buggy: text(item.buggy), correct: text(item.correct), category: text(item.category) };
-        case "TRANSLATION":
+        case "TRANSLATION": {
+            const variants = cleanVariants(item.acceptedVariants, item.solution);
             return {
                 prompt: text(item.prompt),
                 solution: text(item.solution),
+                ...(variants.length ? { acceptedVariants: variants } : {}),
                 difficulty: item.difficulty,
                 ...(item.topic ? { topic: item.topic } : {}),
             };
+        }
         default:
             throw new Error(`Unknown game: ${game}`);
     }
@@ -232,6 +255,22 @@ export const createChallenge = (classroomId, body) => call(base(classroomId), js
 export const updateChallenge = (classroomId, id, body) => call(`${base(classroomId)}/${id}`, json("PUT", body));
 export const deleteChallenge = (classroomId, id) => call(`${base(classroomId)}/${id}`, { method: "DELETE" });
 export const getResults = (classroomId, id) => call(`${base(classroomId)}/${id}/results`);
+
+/** Every answer given to a Translation challenge, as CSV text: { ok, text } or { ok: false, message }. */
+export async function getAnswersCsv(classroomId, id) {
+    try {
+        const res = await authFetch(`${base(classroomId)}/${id}/answers.csv`);
+        if (res.ok) return { ok: true, text: await res.text() };
+        const body = await res.json().catch(() => null);
+        return {
+            ok: false,
+            status: res.status,
+            message: body?.message || FALLBACK[res.status] || "Something went wrong. Please try again.",
+        };
+    } catch {
+        return { ok: false, message: NETWORK_ERROR };
+    }
+}
 
 /** Show or hide a challenge. PUT replaces it, so the saved challenge is resent with only `visible` changed. */
 export async function setVisibility(classroomId, id, visible) {

@@ -3,7 +3,7 @@
 
 import { authFetch } from "../../../shared/api/authFetch";
 import {
-    attemptsInfo, attemptsLabel, playState, groupByClass, attemptBody,
+    attemptsInfo, attemptsLabel, playLabel, playState, groupByClass, attemptBody,
     listMyChallenges, getMyChallenge, submitAttempt, isFinalRefusal,
 } from "./classChallenges";
 
@@ -44,6 +44,19 @@ describe("playState", () => {
 
     test("no attempts left", () => {
         expect(playState(challenge({ maxAttempts: 1, attemptsUsed: 1 }))).toEqual({ canPlay: false, reason: "You've used all 1 attempt." });
+    });
+
+    test("a round in progress can always be resumed, since it already used its attempt", () => {
+        const open = challenge({ game: "TRANSLATION", maxAttempts: 1, attemptsUsed: 1, openRound: true });
+        expect(playState(open)).toEqual({ canPlay: true, reason: null });
+        expect(playLabel(open)).toBe("Resume");
+        expect(attemptsLabel(open)).toBe("All 1 attempt used · round in progress");
+        expect(attemptsLabel(challenge({ openRound: false, attemptsUsed: 1 }))).toBe("Unlimited attempts · played 1 time");
+    });
+
+    test("the button says Play, then Play again", () => {
+        expect(playLabel(challenge())).toBe("Play");
+        expect(playLabel(challenge({ attemptsUsed: 2 }))).toBe("Play again");
     });
 });
 

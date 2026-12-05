@@ -108,6 +108,7 @@ public class ClassChallengeController {
         return ResponseEntity.ok(service.getForStudent(challengeId, principal.getUser()));
     }
 
+    /** A Sniper round the game graded itself. Translation is played through the rounds below. */
     @PreAuthorize("hasRole('STUDENT')")
     @PostMapping("/api/class-challenges/{challengeId}/attempts")
     public ResponseEntity<ChallengeAttemptResultDTO> submitAttempt(

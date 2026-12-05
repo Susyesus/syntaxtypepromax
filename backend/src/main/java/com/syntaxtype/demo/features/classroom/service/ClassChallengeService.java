@@ -3,6 +3,7 @@ package com.syntaxtype.demo.features.classroom.service;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.syntaxtype.demo.core.enums.ContentGame;
 import com.syntaxtype.demo.features.classroom.dto.ChallengeAttemptRequest;
 import com.syntaxtype.demo.features.classroom.dto.ChallengeAttemptResultDTO;
 import com.syntaxtype.demo.features.classroom.dto.ClassChallengeDTO;
@@ -52,6 +53,8 @@ import java.util.stream.Stream;
 public class ClassChallengeService {
 
     static final int MAX_ATTEMPT_LIMIT = 100;
+
+    private static final List<String> STUDENT_TRANSLATION_FIELDS = List.of("prompt", "topic", "difficulty");
 
     private static final TypeReference<List<Map<String, Object>>> ITEMS = new TypeReference<>() {
     };
@@ -169,6 +172,13 @@ public class ClassChallengeService {
     public ChallengeAttemptResultDTO recordAttempt(Long challengeId, User user, ChallengeAttemptRequest request) {
         Student student = classroomService.requireStudent(user);
         ClassChallenge challenge = requirePlayableForUpdate(challengeId, student);
+        // Its score comes from the server's own checks (ClassChallengeRounds); a page
+        // from before that still sends one, so it's told to reload.
+        if (challenge.getGame() == ContentGame.TRANSLATION) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Translation challenges are checked as you play now, so this round couldn't be saved. "
+                            + "Reload the page to play it again.");
+        }
         ClassChallengeAttempt attempt = toAttempt(request);
         long used = requireAttemptLeft(challenge, student);
 
@@ -314,7 +324,8 @@ public class ClassChallengeService {
     }
 
     private ClassChallengeDTO studentView(ClassChallenge c, Student student, boolean withItems) {
-        return base(c, withItems)
+        return base(c, false)
+                .items(withItems ? studentItems(c) : null)
                 .attemptsUsed(attemptRepository.countByChallengeAndStudent(c, student))
                 .openRound(attemptRepository.existsByChallengeAndStudentAndCheckedOnServerTrueAndCompletedAtIsNull(c, student))
                 .build();
@@ -331,6 +342,25 @@ public class ClassChallengeService {
                 .itemCount(c.getItemCount())
                 .maxAttempts(c.getMaxAttempts())
                 .items(withItems ? readItems(c.getItemsJson()) : null);
+    }
+
+    // Translation answers are checked on the server and never sent to a student
+    // (SRS 3.4), so its questions keep only what the student reads. Sniper still
+    // grades in the browser and needs its answers.
+    private List<Map<String, Object>> studentItems(ClassChallenge c) {
+        List<Map<String, Object>> items = readItems(c.getItemsJson());
+        if (c.getGame() != ContentGame.TRANSLATION) {
+            return items;
+        }
+        return items.stream()
+                .map(item -> {
+                    Map<String, Object> shown = new LinkedHashMap<>();
+                    STUDENT_TRANSLATION_FIELDS.stream()
+                            .filter(item::containsKey)
+                            .forEach(field -> shown.put(field, item.get(field)));
+                    return shown;
+                })
+                .toList();
     }
 
     String writeItems(List<Map<String, Object>> items) {
