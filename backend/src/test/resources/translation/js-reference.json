@@ -1,0 +1,1621 @@
+{
+ "tokenizer": [
+  {
+   "input": "int x=1;",
+   "tokens": [
+    "int",
+    "x",
+    "=",
+    "1",
+    ";"
+   ]
+  },
+  {
+   "input": "  if(x==0){ } ",
+   "tokens": [
+    "if",
+    "(",
+    "x",
+    "==",
+    "0",
+    ")",
+    "{",
+    "}"
+   ]
+  },
+  {
+   "input": "a->b",
+   "tokens": [
+    "a",
+    "->",
+    "b"
+   ]
+  },
+  {
+   "input": "x <<= 2;",
+   "tokens": [
+    "x",
+    "<<=",
+    "2",
+    ";"
+   ]
+  },
+  {
+   "input": "i++;--j",
+   "tokens": [
+    "i",
+    "++",
+    ";",
+    "--",
+    "j"
+   ]
+  },
+  {
+   "input": "// comment\nint a;",
+   "tokens": [
+    "int",
+    "a",
+    ";"
+   ]
+  },
+  {
+   "input": "/* block */int/*x*/b;",
+   "tokens": [
+    "int",
+    "b",
+    ";"
+   ]
+  },
+  {
+   "input": "/* unterminated",
+   "tokens": []
+  },
+  {
+   "input": "\"str\\\"ing\" + x",
+   "tokens": [
+    "\"str\\\"ing\"",
+    "+",
+    "x"
+   ]
+  },
+  {
+   "input": "'\\n'",
+   "tokens": [
+    "'\\n'"
+   ]
+  },
+  {
+   "input": "\"unterminated",
+   "tokens": [
+    "\"unterminated"
+   ]
+  },
+  {
+   "input": "\"esc at end\\",
+   "tokens": [
+    "\"esc at end\\"
+   ]
+  },
+  {
+   "input": "#include <stdio.h>",
+   "tokens": [
+    "#include",
+    "<",
+    "stdio.h",
+    ">"
+   ]
+  },
+  {
+   "input": "1.5f + .5 + 3.14e10",
+   "tokens": [
+    "1.5f",
+    "+",
+    ".",
+    "5",
+    "+",
+    "3.14e10"
+   ]
+  },
+  {
+   "input": "a.b.c",
+   "tokens": [
+    "a.b.c"
+   ]
+  },
+  {
+   "input": "x\u00a0=\u00a01;",
+   "tokens": [
+    "x",
+    "=",
+    "1",
+    ";"
+   ]
+  },
+  {
+   "input": "x\u2028y\u3000z\ufeffw\u000bv",
+   "tokens": [
+    "x",
+    "y",
+    "z",
+    "w",
+    "v"
+   ]
+  },
+  {
+   "input": "\u0085a",
+   "tokens": [
+    "\u0085",
+    "a"
+   ]
+  },
+  {
+   "input": "\u00e9 = 1;",
+   "tokens": [
+    "\u00e9",
+    "=",
+    "1",
+    ";"
+   ]
+  },
+  {
+   "input": "\ud83d\ude00",
+   "tokens": [
+    "\ud83d",
+    "\ude00"
+   ]
+  },
+  {
+   "input": "a ... b",
+   "tokens": [
+    "a",
+    "...",
+    "b"
+   ]
+  },
+  {
+   "input": "x>>=1",
+   "tokens": [
+    "x",
+    ">>=",
+    "1"
+   ]
+  },
+  {
+   "input": "@$`",
+   "tokens": [
+    "@",
+    "$",
+    "`"
+   ]
+  },
+  {
+   "input": "",
+   "tokens": []
+  },
+  {
+   "input": "   ",
+   "tokens": []
+  },
+  {
+   "input": "a&&b||!c",
+   "tokens": [
+    "a",
+    "&&",
+    "b",
+    "||",
+    "!",
+    "c"
+   ]
+  },
+  {
+   "input": "x?y:z",
+   "tokens": [
+    "x",
+    "?",
+    "y",
+    ":",
+    "z"
+   ]
+  },
+  {
+   "input": "arr[0]",
+   "tokens": [
+    "arr",
+    "[",
+    "0",
+    "]"
+   ]
+  },
+  {
+   "input": "%d",
+   "tokens": [
+    "%",
+    "d"
+   ]
+  },
+  {
+   "input": "0x1F",
+   "tokens": [
+    "0x1F"
+   ]
+  },
+  {
+   "input": "_under9",
+   "tokens": [
+    "_under9"
+   ]
+  },
+  {
+   "input": "if (x) {",
+   "tokens": [
+    "if",
+    "(",
+    "x",
+    ")",
+    "{"
+   ]
+  },
+  {
+   "input": "} else if (score >= 75) {}",
+   "tokens": [
+    "}",
+    "else",
+    "if",
+    "(",
+    "score",
+    ">=",
+    "75",
+    ")",
+    "{",
+    "}"
+   ]
+  },
+  {
+   "input": "a==b=c!=d<=e>=f",
+   "tokens": [
+    "a",
+    "==",
+    "b",
+    "=",
+    "c",
+    "!=",
+    "d",
+    "<=",
+    "e",
+    ">=",
+    "f"
+   ]
+  },
+  {
+   "input": "p+=1;q-=2;r*=3;s/=4;t%=5;u&=6;v|=7;w^=8;",
+   "tokens": [
+    "p",
+    "+=",
+    "1",
+    ";",
+    "q",
+    "-=",
+    "2",
+    ";",
+    "r",
+    "*=",
+    "3",
+    ";",
+    "s",
+    "/=",
+    "4",
+    ";",
+    "t",
+    "%=",
+    "5",
+    ";",
+    "u",
+    "&=",
+    "6",
+    ";",
+    "v",
+    "|=",
+    "7",
+    ";",
+    "w",
+    "^=",
+    "8",
+    ";"
+   ]
+  },
+  {
+   "input": "Int lives = 3;",
+   "tokens": [
+    "Int",
+    "lives",
+    "=",
+    "3",
+    ";"
+   ]
+  },
+  {
+   "input": "printf(\"%d\\n\", lives);",
+   "tokens": [
+    "printf",
+    "(",
+    "\"%d\\n\"",
+    ",",
+    "lives",
+    ")",
+    ";"
+   ]
+  },
+  {
+   "input": "int lives = 3;",
+   "tokens": [
+    "int",
+    "lives",
+    "=",
+    "3",
+    ";"
+   ]
+  },
+  {
+   "input": "float height = 1.5;",
+   "tokens": [
+    "float",
+    "height",
+    "=",
+    "1.5",
+    ";"
+   ]
+  },
+  {
+   "input": "float height = 1.5f;",
+   "tokens": [
+    "float",
+    "height",
+    "=",
+    "1.5f",
+    ";"
+   ]
+  },
+  {
+   "input": "char answer = 'Y';",
+   "tokens": [
+    "char",
+    "answer",
+    "=",
+    "'Y'",
+    ";"
+   ]
+  },
+  {
+   "input": "printf(\"Hi!\");",
+   "tokens": [
+    "printf",
+    "(",
+    "\"Hi!\"",
+    ")",
+    ";"
+   ]
+  },
+  {
+   "input": "printf(\"Hi!\\n\");",
+   "tokens": [
+    "printf",
+    "(",
+    "\"Hi!\\n\"",
+    ")",
+    ";"
+   ]
+  },
+  {
+   "input": "printf(\"%d\", lives);",
+   "tokens": [
+    "printf",
+    "(",
+    "\"%d\"",
+    ",",
+    "lives",
+    ")",
+    ";"
+   ]
+  },
+  {
+   "input": "printf(\"%d\\n\", lives);",
+   "tokens": [
+    "printf",
+    "(",
+    "\"%d\\n\"",
+    ",",
+    "lives",
+    ")",
+    ";"
+   ]
+  },
+  {
+   "input": "scanf(\"%d\", &lives);",
+   "tokens": [
+    "scanf",
+    "(",
+    "\"%d\"",
+    ",",
+    "&",
+    "lives",
+    ")",
+    ";"
+   ]
+  },
+  {
+   "input": "total = price * 2;",
+   "tokens": [
+    "total",
+    "=",
+    "price",
+    "*",
+    "2",
+    ";"
+   ]
+  },
+  {
+   "input": "total = 2 * price;",
+   "tokens": [
+    "total",
+    "=",
+    "2",
+    "*",
+    "price",
+    ";"
+   ]
+  },
+  {
+   "input": "int x = 1, y = 2;",
+   "tokens": [
+    "int",
+    "x",
+    "=",
+    "1",
+    ",",
+    "y",
+    "=",
+    "2",
+    ";"
+   ]
+  },
+  {
+   "input": "if (lives == 0)",
+   "tokens": [
+    "if",
+    "(",
+    "lives",
+    "==",
+    "0",
+    ")"
+   ]
+  },
+  {
+   "input": "if (age < 13)",
+   "tokens": [
+    "if",
+    "(",
+    "age",
+    "<",
+    "13",
+    ")"
+   ]
+  },
+  {
+   "input": "if (speed > 60)",
+   "tokens": [
+    "if",
+    "(",
+    "speed",
+    ">",
+    "60",
+    ")"
+   ]
+  },
+  {
+   "input": "else if (score >= 75)",
+   "tokens": [
+    "else",
+    "if",
+    "(",
+    "score",
+    ">=",
+    "75",
+    ")"
+   ]
+  },
+  {
+   "input": "} else if (score >= 75)",
+   "tokens": [
+    "}",
+    "else",
+    "if",
+    "(",
+    "score",
+    ">=",
+    "75",
+    ")"
+   ]
+  },
+  {
+   "input": "if (n % 2 == 0)",
+   "tokens": [
+    "if",
+    "(",
+    "n",
+    "%",
+    "2",
+    "==",
+    "0",
+    ")"
+   ]
+  },
+  {
+   "input": "if ((n % 2) == 0)",
+   "tokens": [
+    "if",
+    "(",
+    "(",
+    "n",
+    "%",
+    "2",
+    ")",
+    "==",
+    "0",
+    ")"
+   ]
+  },
+  {
+   "input": "switch (color)",
+   "tokens": [
+    "switch",
+    "(",
+    "color",
+    ")"
+   ]
+  },
+  {
+   "input": "case 3:",
+   "tokens": [
+    "case",
+    "3",
+    ":"
+   ]
+  },
+  {
+   "input": "if (x > 0 && x < 10)",
+   "tokens": [
+    "if",
+    "(",
+    "x",
+    ">",
+    "0",
+    "&&",
+    "x",
+    "<",
+    "10",
+    ")"
+   ]
+  },
+  {
+   "input": "if ((x > 0) && (x < 10))",
+   "tokens": [
+    "if",
+    "(",
+    "(",
+    "x",
+    ">",
+    "0",
+    ")",
+    "&&",
+    "(",
+    "x",
+    "<",
+    "10",
+    ")",
+    ")"
+   ]
+  },
+  {
+   "input": "while (n > 0)",
+   "tokens": [
+    "while",
+    "(",
+    "n",
+    ">",
+    "0",
+    ")"
+   ]
+  },
+  {
+   "input": "count++;",
+   "tokens": [
+    "count",
+    "++",
+    ";"
+   ]
+  },
+  {
+   "input": "++count;",
+   "tokens": [
+    "++",
+    "count",
+    ";"
+   ]
+  },
+  {
+   "input": "for (int i = 0; i < 5; i++)",
+   "tokens": [
+    "for",
+    "(",
+    "int",
+    "i",
+    "=",
+    "0",
+    ";",
+    "i",
+    "<",
+    "5",
+    ";",
+    "i",
+    "++",
+    ")"
+   ]
+  },
+  {
+   "input": "while (i <= 10)",
+   "tokens": [
+    "while",
+    "(",
+    "i",
+    "<=",
+    "10",
+    ")"
+   ]
+  },
+  {
+   "input": "sum += i;",
+   "tokens": [
+    "sum",
+    "+=",
+    "i",
+    ";"
+   ]
+  },
+  {
+   "input": "break;",
+   "tokens": [
+    "break",
+    ";"
+   ]
+  },
+  {
+   "input": "for (int i = 10; i > 0; i--)",
+   "tokens": [
+    "for",
+    "(",
+    "int",
+    "i",
+    "=",
+    "10",
+    ";",
+    "i",
+    ">",
+    "0",
+    ";",
+    "i",
+    "--",
+    ")"
+   ]
+  },
+  {
+   "input": "for (int j = 0; j <= 100; j += 10)",
+   "tokens": [
+    "for",
+    "(",
+    "int",
+    "j",
+    "=",
+    "0",
+    ";",
+    "j",
+    "<=",
+    "100",
+    ";",
+    "j",
+    "+=",
+    "10",
+    ")"
+   ]
+  },
+  {
+   "input": "start();",
+   "tokens": [
+    "start",
+    "(",
+    ")",
+    ";"
+   ]
+  },
+  {
+   "input": "return 0;",
+   "tokens": [
+    "return",
+    "0",
+    ";"
+   ]
+  },
+  {
+   "input": "void showMenu()",
+   "tokens": [
+    "void",
+    "showMenu",
+    "(",
+    ")"
+   ]
+  },
+  {
+   "input": "int getAge()",
+   "tokens": [
+    "int",
+    "getAge",
+    "(",
+    ")"
+   ]
+  },
+  {
+   "input": "printScore(score);",
+   "tokens": [
+    "printScore",
+    "(",
+    "score",
+    ")",
+    ";"
+   ]
+  },
+  {
+   "input": "return result;",
+   "tokens": [
+    "return",
+    "result",
+    ";"
+   ]
+  },
+  {
+   "input": "int subtract(int a, int b)",
+   "tokens": [
+    "int",
+    "subtract",
+    "(",
+    "int",
+    "a",
+    ",",
+    "int",
+    "b",
+    ")"
+   ]
+  },
+  {
+   "input": "int age = getAge();",
+   "tokens": [
+    "int",
+    "age",
+    "=",
+    "getAge",
+    "(",
+    ")",
+    ";"
+   ]
+  },
+  {
+   "input": "int score = 0;",
+   "tokens": [
+    "int",
+    "score",
+    "=",
+    "0",
+    ";"
+   ]
+  },
+  {
+   "input": "float weight = 45.5;",
+   "tokens": [
+    "float",
+    "weight",
+    "=",
+    "45.5",
+    ";"
+   ]
+  },
+  {
+   "input": "float weight = 45.5f;",
+   "tokens": [
+    "float",
+    "weight",
+    "=",
+    "45.5f",
+    ";"
+   ]
+  },
+  {
+   "input": "char initial = 'J';",
+   "tokens": [
+    "char",
+    "initial",
+    "=",
+    "'J'",
+    ";"
+   ]
+  },
+  {
+   "input": "printf(\"Hello\");",
+   "tokens": [
+    "printf",
+    "(",
+    "\"Hello\"",
+    ")",
+    ";"
+   ]
+  },
+  {
+   "input": "printf(\"Hello\\n\");",
+   "tokens": [
+    "printf",
+    "(",
+    "\"Hello\\n\"",
+    ")",
+    ";"
+   ]
+  },
+  {
+   "input": "printf(\"%d\", score);",
+   "tokens": [
+    "printf",
+    "(",
+    "\"%d\"",
+    ",",
+    "score",
+    ")",
+    ";"
+   ]
+  },
+  {
+   "input": "printf(\"%d\\n\", score);",
+   "tokens": [
+    "printf",
+    "(",
+    "\"%d\\n\"",
+    ",",
+    "score",
+    ")",
+    ";"
+   ]
+  },
+  {
+   "input": "scanf(\"%d\", &age);",
+   "tokens": [
+    "scanf",
+    "(",
+    "\"%d\"",
+    ",",
+    "&",
+    "age",
+    ")",
+    ";"
+   ]
+  },
+  {
+   "input": "area = length * width;",
+   "tokens": [
+    "area",
+    "=",
+    "length",
+    "*",
+    "width",
+    ";"
+   ]
+  },
+  {
+   "input": "area = width * length;",
+   "tokens": [
+    "area",
+    "=",
+    "width",
+    "*",
+    "length",
+    ";"
+   ]
+  },
+  {
+   "input": "int a = 5, b = 10;",
+   "tokens": [
+    "int",
+    "a",
+    "=",
+    "5",
+    ",",
+    "b",
+    "=",
+    "10",
+    ";"
+   ]
+  },
+  {
+   "input": "if (score == 100)",
+   "tokens": [
+    "if",
+    "(",
+    "score",
+    "==",
+    "100",
+    ")"
+   ]
+  },
+  {
+   "input": "if (age >= 18)",
+   "tokens": [
+    "if",
+    "(",
+    "age",
+    ">=",
+    "18",
+    ")"
+   ]
+  },
+  {
+   "input": "if (temp < 0)",
+   "tokens": [
+    "if",
+    "(",
+    "temp",
+    "<",
+    "0",
+    ")"
+   ]
+  },
+  {
+   "input": "else if (score >= 80)",
+   "tokens": [
+    "else",
+    "if",
+    "(",
+    "score",
+    ">=",
+    "80",
+    ")"
+   ]
+  },
+  {
+   "input": "} else if (score >= 80)",
+   "tokens": [
+    "}",
+    "else",
+    "if",
+    "(",
+    "score",
+    ">=",
+    "80",
+    ")"
+   ]
+  },
+  {
+   "input": "if (n % 2 == 1)",
+   "tokens": [
+    "if",
+    "(",
+    "n",
+    "%",
+    "2",
+    "==",
+    "1",
+    ")"
+   ]
+  },
+  {
+   "input": "if ((n % 2) == 1)",
+   "tokens": [
+    "if",
+    "(",
+    "(",
+    "n",
+    "%",
+    "2",
+    ")",
+    "==",
+    "1",
+    ")"
+   ]
+  },
+  {
+   "input": "switch (day)",
+   "tokens": [
+    "switch",
+    "(",
+    "day",
+    ")"
+   ]
+  },
+  {
+   "input": "case 1:",
+   "tokens": [
+    "case",
+    "1",
+    ":"
+   ]
+  },
+  {
+   "input": "if (age < 13 || age > 60)",
+   "tokens": [
+    "if",
+    "(",
+    "age",
+    "<",
+    "13",
+    "||",
+    "age",
+    ">",
+    "60",
+    ")"
+   ]
+  },
+  {
+   "input": "if ((age < 13) || (age > 60))",
+   "tokens": [
+    "if",
+    "(",
+    "(",
+    "age",
+    "<",
+    "13",
+    ")",
+    "||",
+    "(",
+    "age",
+    ">",
+    "60",
+    ")",
+    ")"
+   ]
+  },
+  {
+   "input": "while (lives > 0)",
+   "tokens": [
+    "while",
+    "(",
+    "lives",
+    ">",
+    "0",
+    ")"
+   ]
+  },
+  {
+   "input": "count--;",
+   "tokens": [
+    "count",
+    "--",
+    ";"
+   ]
+  },
+  {
+   "input": "--count;",
+   "tokens": [
+    "--",
+    "count",
+    ";"
+   ]
+  },
+  {
+   "input": "for (int i = 1; i <= 10; i++)",
+   "tokens": [
+    "for",
+    "(",
+    "int",
+    "i",
+    "=",
+    "1",
+    ";",
+    "i",
+    "<=",
+    "10",
+    ";",
+    "i",
+    "++",
+    ")"
+   ]
+  },
+  {
+   "input": "while (i < 100)",
+   "tokens": [
+    "while",
+    "(",
+    "i",
+    "<",
+    "100",
+    ")"
+   ]
+  },
+  {
+   "input": "total += n;",
+   "tokens": [
+    "total",
+    "+=",
+    "n",
+    ";"
+   ]
+  },
+  {
+   "input": "continue;",
+   "tokens": [
+    "continue",
+    ";"
+   ]
+  },
+  {
+   "input": "for (int i = 5; i >= 1; i--)",
+   "tokens": [
+    "for",
+    "(",
+    "int",
+    "i",
+    "=",
+    "5",
+    ";",
+    "i",
+    ">=",
+    "1",
+    ";",
+    "i",
+    "--",
+    ")"
+   ]
+  },
+  {
+   "input": "for (int k = 0; k < 50; k += 5)",
+   "tokens": [
+    "for",
+    "(",
+    "int",
+    "k",
+    "=",
+    "0",
+    ";",
+    "k",
+    "<",
+    "50",
+    ";",
+    "k",
+    "+=",
+    "5",
+    ")"
+   ]
+  },
+  {
+   "input": "play();",
+   "tokens": [
+    "play",
+    "(",
+    ")",
+    ";"
+   ]
+  },
+  {
+   "input": "return 1;",
+   "tokens": [
+    "return",
+    "1",
+    ";"
+   ]
+  },
+  {
+   "input": "void greet()",
+   "tokens": [
+    "void",
+    "greet",
+    "(",
+    ")"
+   ]
+  },
+  {
+   "input": "int getScore()",
+   "tokens": [
+    "int",
+    "getScore",
+    "(",
+    ")"
+   ]
+  },
+  {
+   "input": "showAge(age);",
+   "tokens": [
+    "showAge",
+    "(",
+    "age",
+    ")",
+    ";"
+   ]
+  },
+  {
+   "input": "return total;",
+   "tokens": [
+    "return",
+    "total",
+    ";"
+   ]
+  },
+  {
+   "input": "int add(int a, int b)",
+   "tokens": [
+    "int",
+    "add",
+    "(",
+    "int",
+    "a",
+    ",",
+    "int",
+    "b",
+    ")"
+   ]
+  },
+  {
+   "input": "int score = getScore();",
+   "tokens": [
+    "int",
+    "score",
+    "=",
+    "getScore",
+    "(",
+    ")",
+    ";"
+   ]
+  }
+ ],
+ "testSet": {
+  "ids": [
+   "T2-01",
+   "T2-05",
+   "T2-06",
+   "T2-08",
+   "T2-09",
+   "T2-12",
+   "T2-13",
+   "T2-16",
+   "T2-17",
+   "T2-19",
+   "T2-20",
+   "T2-23",
+   "T2-25",
+   "T2-27",
+   "T2-28",
+   "T2-31"
+  ],
+  "label": "translation-13922911"
+ },
+ "fingerprints": [
+  {
+   "text": "",
+   "hash": "811c9dc5"
+  },
+  {
+   "text": "a",
+   "hash": "e40c292c"
+  },
+  {
+   "text": "translation",
+   "hash": "cbd2d62c"
+  },
+  {
+   "text": "h\u00e9llo",
+   "hash": "f1e5b55f"
+  },
+  {
+   "text": "\ud83d\ude00",
+   "hash": "cb31c4b8"
+  },
+  {
+   "text": "[[\"T2-01\",\"Print \\\"x\\\"\",\"a\\\\nb\"]]",
+   "hash": "5362dab1"
+  }
+ ],
+ "jsonStrings": [
+  {
+   "text": "plain",
+   "json": "\"plain\""
+  },
+  {
+   "text": "quote\"",
+   "json": "\"quote\\\"\""
+  },
+  {
+   "text": "back\\slash",
+   "json": "\"back\\\\slash\""
+  },
+  {
+   "text": "tab\tnl\ncr\rbs\bff\f",
+   "json": "\"tab\\tnl\\ncr\\rbs\\bff\\f\""
+  },
+  {
+   "text": "\u0001\u001f",
+   "json": "\"\\u0001\\u001f\""
+  },
+  {
+   "text": "\u00e9\ud83d\ude00",
+   "json": "\"\u00e9\ud83d\ude00\""
+  },
+  {
+   "text": "\u2028",
+   "json": "\"\u2028\""
+  },
+  {
+   "text": "\ud800",
+   "json": "\"\\ud800\""
+  }
+ ],
+ "idOrder": {
+  "input": [
+   "T2-10",
+   "T2-2",
+   "t2-03",
+   "db-12",
+   "db-3",
+   "T2-01",
+   "A10b2",
+   "A10b10",
+   "a10B3",
+   "x",
+   "X",
+   "10",
+   "9",
+   "T2-1",
+   "T2-01a"
+  ],
+  "sorted": [
+   "9",
+   "10",
+   "A10b2",
+   "a10B3",
+   "A10b10",
+   "db-3",
+   "db-12",
+   "T2-01",
+   "T2-1",
+   "T2-01a",
+   "T2-2",
+   "t2-03",
+   "T2-10",
+   "x",
+   "X"
+  ]
+ },
+ "facultySet": {
+  "bank": [
+   {
+    "id": "db-1",
+    "topic": "conditionals",
+    "difficulty": "easy",
+    "prompt": "Prompt 1",
+    "solution": "x = 1;"
+   },
+   {
+    "id": "db-2",
+    "topic": "loops",
+    "difficulty": "easy",
+    "prompt": "Prompt 2",
+    "solution": "x = 2;"
+   },
+   {
+    "id": "db-3",
+    "topic": "functions",
+    "difficulty": "easy",
+    "prompt": "Prompt 3",
+    "solution": "x = 3;"
+   },
+   {
+    "id": "db-4",
+    "topic": "basics",
+    "difficulty": "medium",
+    "prompt": "Prompt 4",
+    "solution": "x = 4;"
+   },
+   {
+    "id": "db-5",
+    "topic": "conditionals",
+    "difficulty": "medium",
+    "prompt": "Prompt 5",
+    "solution": "x = 5;"
+   },
+   {
+    "id": "db-6",
+    "topic": "loops",
+    "difficulty": "medium",
+    "prompt": "Prompt 6",
+    "solution": "x = 6;"
+   },
+   {
+    "id": "db-7",
+    "topic": "functions",
+    "difficulty": "medium",
+    "prompt": "Prompt 7",
+    "solution": "x = 7;"
+   },
+   {
+    "id": "db-8",
+    "topic": "basics",
+    "difficulty": "hard",
+    "prompt": "Prompt 8",
+    "solution": "x = 8;"
+   },
+   {
+    "id": "db-9",
+    "topic": "conditionals",
+    "difficulty": "hard",
+    "prompt": "Prompt 9",
+    "solution": "x = 9;"
+   },
+   {
+    "id": "db-10",
+    "topic": "loops",
+    "difficulty": "hard",
+    "prompt": "Prompt 10",
+    "solution": "x = 10;"
+   },
+   {
+    "id": "db-11",
+    "topic": "functions",
+    "difficulty": "hard",
+    "prompt": "Prompt 11",
+    "solution": "x = 11;"
+   },
+   {
+    "id": "db-12",
+    "topic": "basics",
+    "difficulty": "easy",
+    "prompt": "Prompt 12",
+    "solution": "x = 12;"
+   },
+   {
+    "id": "db-13",
+    "topic": "conditionals",
+    "difficulty": "easy",
+    "prompt": "Prompt 13",
+    "solution": "x = 13;"
+   },
+   {
+    "id": "db-14",
+    "topic": "loops",
+    "difficulty": "easy",
+    "prompt": "Prompt 14",
+    "solution": "x = 14;"
+   },
+   {
+    "id": "db-15",
+    "topic": "functions",
+    "difficulty": "easy",
+    "prompt": "Prompt 15",
+    "solution": "x = 15;"
+   },
+   {
+    "id": "db-16",
+    "topic": "basics",
+    "difficulty": "medium",
+    "prompt": "Prompt 16",
+    "solution": "x = 16;"
+   },
+   {
+    "id": "db-17",
+    "topic": "conditionals",
+    "difficulty": "medium",
+    "prompt": "Prompt 17",
+    "solution": "x = 17;"
+   },
+   {
+    "id": "db-18",
+    "topic": "loops",
+    "difficulty": "medium",
+    "prompt": "Prompt 18",
+    "solution": "x = 18;"
+   },
+   {
+    "id": "db-19",
+    "topic": "functions",
+    "difficulty": "medium",
+    "prompt": "Prompt 19",
+    "solution": "x = 19;"
+   },
+   {
+    "id": "db-20",
+    "topic": "basics",
+    "difficulty": "hard",
+    "prompt": "Prompt 20",
+    "solution": "x = 20;"
+   },
+   {
+    "id": "db-21",
+    "topic": "conditionals",
+    "difficulty": "hard",
+    "prompt": "Prompt 21",
+    "solution": "x = 21;"
+   },
+   {
+    "id": "db-22",
+    "topic": "loops",
+    "difficulty": "hard",
+    "prompt": "Prompt 22",
+    "solution": "x = 22;"
+   },
+   {
+    "id": "db-23",
+    "topic": "functions",
+    "difficulty": "hard",
+    "prompt": "Prompt 23",
+    "solution": "x = 23;"
+   },
+   {
+    "id": "db-24",
+    "topic": "basics",
+    "difficulty": "easy",
+    "prompt": "Prompt 24",
+    "solution": "x = 24;"
+   },
+   {
+    "id": "db-25",
+    "topic": "conditionals",
+    "difficulty": "easy",
+    "prompt": "Prompt 25",
+    "solution": "x = 25;"
+   },
+   {
+    "id": "db-26",
+    "topic": "loops",
+    "difficulty": "easy",
+    "prompt": "Prompt 26",
+    "solution": "x = 26;"
+   },
+   {
+    "id": "db-27",
+    "topic": "functions",
+    "difficulty": "easy",
+    "prompt": "Prompt 27",
+    "solution": "x = 27;"
+   },
+   {
+    "id": "db-28",
+    "topic": "basics",
+    "difficulty": "medium",
+    "prompt": "Prompt 28",
+    "solution": "x = 28;"
+   },
+   {
+    "id": "db-29",
+    "topic": "conditionals",
+    "difficulty": "medium",
+    "prompt": "Prompt 29",
+    "solution": "x = 29;"
+   },
+   {
+    "id": "db-30",
+    "topic": "loops",
+    "difficulty": "medium",
+    "prompt": "Prompt 30",
+    "solution": "x = 30;"
+   }
+  ],
+  "ids": [
+   "db-12",
+   "db-4",
+   "db-16",
+   "db-8",
+   "db-1",
+   "db-5",
+   "db-17",
+   "db-9",
+   "db-2",
+   "db-6",
+   "db-18",
+   "db-10",
+   "db-3",
+   "db-7",
+   "db-19",
+   "db-11"
+  ],
+  "label": "translation-d1ee00de"
+ }
+}

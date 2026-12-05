@@ -13,6 +13,8 @@ import com.syntaxtype.demo.features.user.entity.User;
 import com.syntaxtype.demo.features.user.repository.StudentRepository;
 import com.syntaxtype.demo.features.user.repository.TeacherRepository;
 import com.syntaxtype.demo.features.user.repository.UserRepository;
+import com.syntaxtype.demo.features.translation.entity.TranslationAttempt;
+import com.syntaxtype.demo.features.translation.repository.TranslationAttemptRepository;
 import com.syntaxtype.demo.support.TestAccounts;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -29,6 +31,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -80,6 +83,9 @@ class ManageUsersApiTest {
 
     @Autowired
     private ClassroomRepository classroomRepository;
+
+    @Autowired
+    private TranslationAttemptRepository translationAttemptRepository;
 
     @Autowired
     private ClassEnrollmentRepository enrollmentRepository;
@@ -258,6 +264,28 @@ class ManageUsersApiTest {
             assertThat(userRepository.existsById(student.getUserId())).isTrue();
             assertThat(studentRepository.existsById(student.getUserId())).isTrue();
             assertThat(scoreRepository.existsById(session.getId())).isTrue();
+        }
+
+        @Test
+        @DisplayName("refuses an account with Translation answers from a round it never saved")
+        void refusesAccountWithTranslationAnswers() throws Exception {
+            User student = registerStudent();
+            TranslationAttempt round = new TranslationAttempt();
+            round.setUser(student);
+            round.setMode("PRE_TEST");
+            round.setBankSource("BUILT_IN");
+            round.setStartedAt(Instant.now());
+            round = translationAttemptRepository.save(round);
+            try {
+                deleteAccount(student, admin)
+                        .andExpect(status().isConflict())
+                        .andExpect(jsonPath("$.message").value(
+                                "This account has Translation Terminal answers saved, so deleting it would delete study data."));
+
+                assertThat(userRepository.existsById(student.getUserId())).isTrue();
+            } finally {
+                translationAttemptRepository.delete(round);
+            }
         }
 
         @Test

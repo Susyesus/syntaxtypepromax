@@ -13,6 +13,9 @@ import com.syntaxtype.demo.features.statistics.entity.StudentAchievements;
 import com.syntaxtype.demo.features.statistics.entity.UserStatistics;
 import com.syntaxtype.demo.features.statistics.repository.StudentAchievementsRepository;
 import com.syntaxtype.demo.features.statistics.repository.UserStatisticsRepository;
+import com.syntaxtype.demo.features.translation.entity.TranslationAttempt;
+import com.syntaxtype.demo.features.translation.entity.TranslationAttemptItem;
+import com.syntaxtype.demo.features.translation.repository.TranslationAttemptItemRepository;
 import com.syntaxtype.demo.features.user.entity.Student;
 import com.syntaxtype.demo.features.user.repository.StudentRepository;
 import lombok.RequiredArgsConstructor;
@@ -26,7 +29,9 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -49,6 +54,7 @@ public class AnalyticsController {
     private final ScoreRepository scoreRepository;
     private final DrillAttemptRepository drillAttemptRepository;
     private final StudentAchievementsRepository studentAchievementsRepository;
+    private final TranslationAttemptItemRepository translationAttemptItemRepository;
 
     // Games whose objectives are measured via pre/post assessment.
     private static final Map<String, String> GAME_LABELS = new LinkedHashMap<>() {{
@@ -243,6 +249,89 @@ public class AnalyticsController {
         }
 
         return csvResponse(csv.toString(), "drill_attempts.csv");
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Translation Terminal answers (SRS T3.1 step 8, T6.2 item 7)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /**
+     * GET /api/analytics/translation-items.csv
+     *
+     * One row per prompt shown in a Translation Terminal round played against
+     * the server: the prompt, the answer as typed and as compared, the result
+     * (correct, wrong or timed out), the time by the server's clock, and the
+     * first wrong token. Session and Session No are blank for a round the
+     * student left before it was saved; its answers stay, because they were
+     * checked. Session matches drills.csv's and sessions.csv's.
+     */
+    @GetMapping("/translation-items.csv")
+    @PreAuthorize("hasAnyRole('ADMIN','TEACHER')")
+    @Transactional(readOnly = true)
+    public ResponseEntity<byte[]> translationItemsCsv() {
+        List<TranslationAttemptItem> rows = translationAttemptItemRepository.findAllForExport();
+        Map<Long, Student> studentsById = studentsByUserId();
+
+        StringBuilder csv = new StringBuilder();
+        csv.append("Name,Username,Section,Mode,Session,Session No,Submitted At,Round,Round Started At,Bank,"
+                + "Test Set,Position,Prompt Id,Topic,Difficulty,Prompt,Shown At,Answered At,Time (ms),Result,"
+                + "Submitted Answer,Normalised Answer,Matched Answer,Wrong Token No,Found,Expected\n");
+
+        for (TranslationAttemptItem i : rows) {
+            TranslationAttempt a = i.getAttempt();
+            User u = a.getUser();
+            Student st = studentsById.get(u.getUserId());
+            Score s = a.getScore();
+
+            csv.append(csv(nameOf(st))).append(',');
+            csv.append(csv(u.getUsername())).append(',');
+            csv.append(csv(st != null ? st.getSection() : "")).append(',');
+            csv.append(csv(a.getMode())).append(',');
+            csv.append(s != null ? s.getId().toString() : "").append(',');
+            csv.append(s != null ? blankIfNull(s.getSessionNo()) : "").append(',');
+            csv.append(s != null ? exportTime(s.getSubmittedAt()) : "").append(',');
+            csv.append(a.getId()).append(',');
+            csv.append(exportTime(a.getStartedAt())).append(',');
+            csv.append(BANK_LABELS.getOrDefault(a.getBankSource(), a.getBankSource())).append(',');
+            csv.append(csv(a.getTestSet())).append(',');
+            csv.append(i.getPosition() + 1).append(',');
+            csv.append(csv(i.getItemId())).append(',');
+            csv.append(csv(i.getTopic())).append(',');
+            csv.append(csv(i.getDifficulty())).append(',');
+            csv.append(csv(i.getPrompt())).append(',');
+            csv.append(exportTime(i.getShownAt())).append(',');
+            csv.append(exportTime(i.getCheckedAt())).append(',');
+            csv.append(blankIfNull(i.getElapsedMs())).append(',');
+            csv.append(i.getResult() != null ? RESULT_LABELS.get(i.getResult()) : "not answered").append(',');
+            csv.append(csv(i.getSubmittedAnswer())).append(',');
+            csv.append(csv(i.getNormalisedAnswer())).append(',');
+            csv.append(matchedAnswerLabel(i.getMatchedAnswer())).append(',');
+            csv.append(i.getMismatchIndex() != null ? Integer.toString(i.getMismatchIndex() + 1) : "").append(',');
+            csv.append(csv(i.getMismatchFound())).append(',');
+            csv.append(csv(i.getMismatchExpected()));
+            csv.append('\n');
+        }
+
+        return csvResponse(csv.toString(), "translation_items.csv");
+    }
+
+    private static final Map<String, String> BANK_LABELS = Map.of(
+            "BUILT_IN", "built-in",
+            "DATABASE", "faculty");
+
+    private static final Map<TranslationAttemptItem.Result, String> RESULT_LABELS = Map.of(
+            TranslationAttemptItem.Result.CORRECT, "correct",
+            TranslationAttemptItem.Result.WRONG, "wrong",
+            TranslationAttemptItem.Result.TIMED_OUT, "timed out");
+
+    private static String matchedAnswerLabel(Integer matched) {
+        if (matched == null) return "";
+        return matched == 0 ? "expected" : "variant " + matched;
+    }
+
+    /** Server times are Instants; shown in the server's zone, like the LocalDateTimes the other columns hold. */
+    private static String exportTime(Instant t) {
+        return t == null ? "" : exportTime(LocalDateTime.ofInstant(t, ZoneId.systemDefault()));
     }
 
     // ─────────────────────────────────────────────────────────────────────────

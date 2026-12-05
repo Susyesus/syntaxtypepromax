@@ -83,7 +83,18 @@ public class StudySessionRules {
         return new Admission(mode.name(), Math.toIntExact(sameMode + 1));
     }
 
-    static Mode parseMode(String modeType) {
+    /**
+     * Refuses to start a round the order rules would refuse to save, so a
+     * student isn't sent through a whole test only to have it turned away.
+     * Teachers and admins aren't held to the order, as in admit().
+     */
+    public void checkCanStart(User user, Category category, Mode mode) {
+        if (isStaff(user)) return;
+        checkOrder(scoreRepository.findStudySessions(user, SAVED_AS.get(studyGame(category))), mode);
+    }
+
+    public static Mode parseMode(String modeType) {
+        if (modeType == null) throw badRequest("Choose a mode: PRE_TEST, PRACTICE or POST_TEST.");
         try {
             return Mode.valueOf(modeType.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException e) {
