@@ -6,6 +6,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -18,6 +19,9 @@ import java.util.Set;
 final class ClassChallengeItems {
 
     static final int MAX_ITEMS = 50;
+
+    /** Other ways to write a Translation answer, on top of its solution. */
+    static final int MAX_VARIANTS = 10;
 
     // Bug Smasher drops lines from this pool continuously; fewer than four repeat
     // too often to be a challenge. Matches the floor the game uses for authored banks.
@@ -87,13 +91,59 @@ final class ClassChallengeItems {
     private static Map<String, Object> translation(Map<String, Object> item, String where) {
         Map<String, Object> clean = new LinkedHashMap<>();
         clean.put("prompt", requiredText(item, "prompt", where, 300));
-        clean.put("solution", requiredText(item, "solution", where, 300));
+        String solution = requiredText(item, "solution", where, 300);
+        clean.put("solution", solution);
+        List<String> variants = acceptedVariants(item, where, solution);
+        if (!variants.isEmpty()) {
+            clean.put("acceptedVariants", variants);
+        }
         clean.put("difficulty", difficulty(item, where));
         String topic = optionalText(item, "topic", where, 60);
         if (topic != null) {
             clean.put("topic", topic);
         }
         return clean;
+    }
+
+    // Other ways to write the same C that also count as right. Blank lines and
+    // repeats of the solution or of each other are dropped, not refused, since
+    // the editor sends whatever is in the box.
+    private static List<String> acceptedVariants(Map<String, Object> item, String where, String solution) {
+        Object raw = item.get("acceptedVariants");
+        if (raw == null) {
+            return List.of();
+        }
+        if (!(raw instanceof List<?> list)) {
+            throw bad(where + "acceptedVariants must be a list of answers.");
+        }
+        Set<String> variants = new LinkedHashSet<>();
+        for (Object entry : list) {
+            if (!(entry instanceof String s)) {
+                throw bad(where + "each accepted answer must be text.");
+            }
+            String value = s.strip();
+            if (value.isEmpty() || value.equals(solution)) {
+                continue;
+            }
+            if (value.length() > 300) {
+                throw bad(where + "each accepted answer must be at most 300 characters.");
+            }
+            variants.add(value);
+        }
+        if (variants.size() > MAX_VARIANTS) {
+            throw bad(where + "at most " + MAX_VARIANTS + " other accepted answers.");
+        }
+        return List.copyOf(variants);
+    }
+
+    /** The answers a Translation item accepts: its solution first, then its accepted variants. */
+    static List<String> acceptedAnswers(Map<String, Object> item) {
+        List<String> answers = new ArrayList<>();
+        answers.add((String) item.get("solution"));
+        if (item.get("acceptedVariants") instanceof List<?> variants) {
+            variants.forEach(v -> answers.add((String) v));
+        }
+        return answers;
     }
 
     private static Map<String, Object> bugSmasher(Map<String, Object> item, String where) {

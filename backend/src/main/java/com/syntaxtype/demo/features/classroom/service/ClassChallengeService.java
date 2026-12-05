@@ -12,6 +12,7 @@ import com.syntaxtype.demo.features.classroom.entity.ClassChallenge;
 import com.syntaxtype.demo.features.classroom.entity.ClassChallengeAttempt;
 import com.syntaxtype.demo.features.classroom.entity.ClassEnrollment;
 import com.syntaxtype.demo.features.classroom.entity.Classroom;
+import com.syntaxtype.demo.features.classroom.repository.ClassChallengeAnswerRepository;
 import com.syntaxtype.demo.features.classroom.repository.ClassChallengeAttemptRepository;
 import com.syntaxtype.demo.features.classroom.repository.ClassChallengeRepository;
 import com.syntaxtype.demo.features.classroom.repository.ClassEnrollmentRepository;
@@ -57,6 +58,7 @@ public class ClassChallengeService {
 
     private final ClassChallengeRepository challengeRepository;
     private final ClassChallengeAttemptRepository attemptRepository;
+    private final ClassChallengeAnswerRepository answerRepository;
     private final ClassEnrollmentRepository enrollmentRepository;
     private final ClassroomService classroomService;
     private final ObjectMapper objectMapper;
@@ -136,6 +138,7 @@ public class ClassChallengeService {
     public void delete(Long classroomId, Long challengeId, User user) {
         Classroom classroom = classroomService.requireOwnedClassroom(classroomId, user);
         ClassChallenge challenge = requireInClass(classroom, challengeId);
+        answerRepository.deleteByChallengeIn(List.of(challenge));
         attemptRepository.deleteByChallengeIn(List.of(challenge));
         challengeRepository.delete(challenge);
     }
@@ -159,33 +162,22 @@ public class ClassChallengeService {
     @Transactional(readOnly = true)
     public ClassChallengeDTO getForStudent(Long challengeId, User user) {
         Student student = classroomService.requireStudent(user);
-        ClassChallenge challenge = challengeRepository.findById(challengeId)
-                .filter(c -> canPlay(c, student))
-                .orElseThrow(ClassChallengeService::notFound);
-        return studentView(challenge, student, true);
+        return studentView(requirePlayable(challengeId, student), student, true);
     }
 
     @Transactional
     public ChallengeAttemptResultDTO recordAttempt(Long challengeId, User user, ChallengeAttemptRequest request) {
         Student student = classroomService.requireStudent(user);
-        ClassChallenge challenge = challengeRepository.findByIdForUpdate(challengeId)
-                .filter(c -> canPlay(c, student))
-                .orElseThrow(ClassChallengeService::notFound);
+        ClassChallenge challenge = requirePlayableForUpdate(challengeId, student);
         ClassChallengeAttempt attempt = toAttempt(request);
-
-        long used = attemptRepository.countByChallengeAndStudent(challenge, student);
-        Integer limit = challenge.getMaxAttempts();
-        if (limit != null && used >= limit) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "You have used all " + limit + " attempts for this challenge.");
-        }
+        long used = requireAttemptLeft(challenge, student);
 
         attempt.setChallenge(challenge);
         attempt.setStudent(student);
         attemptRepository.save(attempt);
 
         long nowUsed = used + 1;
-        return new ChallengeAttemptResultDTO(nowUsed, limit == null ? null : Math.max(0, limit - nowUsed));
+        return new ChallengeAttemptResultDTO(nowUsed, attemptsRemaining(challenge, nowUsed));
     }
 
     // ── Rules ─────────────────────────────────────────────────────────────
@@ -193,6 +185,35 @@ public class ClassChallengeService {
     private boolean canPlay(ClassChallenge challenge, Student student) {
         return challenge.isVisible()
                 && enrollmentRepository.existsByClassroomAndStudent(challenge.getClassroom(), student);
+    }
+
+    /** The challenge, locked so two attempts started at once can't both pass the limit, if the student may play it. */
+    ClassChallenge requirePlayableForUpdate(Long challengeId, Student student) {
+        return challengeRepository.findByIdForUpdate(challengeId)
+                .filter(c -> canPlay(c, student))
+                .orElseThrow(ClassChallengeService::notFound);
+    }
+
+    ClassChallenge requirePlayable(Long challengeId, Student student) {
+        return challengeRepository.findById(challengeId)
+                .filter(c -> canPlay(c, student))
+                .orElseThrow(ClassChallengeService::notFound);
+    }
+
+    /** The attempts the student has used, refused with a 409 when none are left. */
+    long requireAttemptLeft(ClassChallenge challenge, Student student) {
+        long used = attemptRepository.countByChallengeAndStudent(challenge, student);
+        Integer limit = challenge.getMaxAttempts();
+        if (limit != null && used >= limit) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "You have used all " + limit + " attempts for this challenge.");
+        }
+        return used;
+    }
+
+    static Long attemptsRemaining(ClassChallenge challenge, long used) {
+        Integer limit = challenge.getMaxAttempts();
+        return limit == null ? null : Math.max(0, limit - used);
     }
 
     private ClassChallenge requireInClass(Classroom classroom, Long challengeId) {
@@ -264,14 +285,15 @@ public class ClassChallengeService {
     private static ClassChallengeResultsDTO.Attempt resultOf(ClassChallengeAttempt a) {
         Instant at = a.getSubmittedAt() == null ? null : a.getSubmittedAt().atZone(ZoneId.systemDefault()).toInstant();
         return new ClassChallengeResultsDTO.Attempt(
-                a.getScore(), a.getCorrectCount(), a.getTotalCount(), a.getAccuracy(), a.getDurationSeconds(), at);
+                a.getScore(), a.getCorrectCount(), a.getTotalCount(), a.getAccuracy(), a.getDurationSeconds(), at,
+                a.isFinished());
     }
 
-    private static String username(Student s) {
+    static String username(Student s) {
         return s.getUser() == null ? null : s.getUser().getUsername();
     }
 
-    private static String displayName(Student s) {
+    static String displayName(Student s) {
         String name = Stream.of(s.getFirstName(), s.getLastName())
                 .filter(part -> part != null && !part.isBlank())
                 .map(String::strip)
@@ -294,6 +316,7 @@ public class ClassChallengeService {
     private ClassChallengeDTO studentView(ClassChallenge c, Student student, boolean withItems) {
         return base(c, withItems)
                 .attemptsUsed(attemptRepository.countByChallengeAndStudent(c, student))
+                .openRound(attemptRepository.existsByChallengeAndStudentAndCheckedOnServerTrueAndCompletedAtIsNull(c, student))
                 .build();
     }
 
@@ -310,7 +333,7 @@ public class ClassChallengeService {
                 .items(withItems ? readItems(c.getItemsJson()) : null);
     }
 
-    private String writeItems(List<Map<String, Object>> items) {
+    String writeItems(List<Map<String, Object>> items) {
         try {
             return objectMapper.writeValueAsString(items);
         } catch (JsonProcessingException e) {
@@ -318,7 +341,7 @@ public class ClassChallengeService {
         }
     }
 
-    private List<Map<String, Object>> readItems(String json) {
+    List<Map<String, Object>> readItems(String json) {
         try {
             return objectMapper.readValue(json, ITEMS);
         } catch (JsonProcessingException e) {
@@ -330,7 +353,7 @@ public class ClassChallengeService {
         return value == null ? 0 : value;
     }
 
-    private static ResponseStatusException notFound() {
+    static ResponseStatusException notFound() {
         return new ResponseStatusException(HttpStatus.NOT_FOUND, "Challenge not found.");
     }
 

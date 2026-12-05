@@ -5,6 +5,7 @@ import com.syntaxtype.demo.features.classroom.dto.CreateClassRequest;
 import com.syntaxtype.demo.features.classroom.entity.ClassChallenge;
 import com.syntaxtype.demo.features.classroom.entity.ClassEnrollment;
 import com.syntaxtype.demo.features.classroom.entity.Classroom;
+import com.syntaxtype.demo.features.classroom.repository.ClassChallengeAnswerRepository;
 import com.syntaxtype.demo.features.classroom.repository.ClassChallengeAttemptRepository;
 import com.syntaxtype.demo.features.classroom.repository.ClassChallengeRepository;
 import com.syntaxtype.demo.features.classroom.repository.ClassEnrollmentRepository;
@@ -37,6 +38,7 @@ public class ClassroomService {
     private final ClassEnrollmentRepository enrollmentRepository;
     private final ClassChallengeRepository challengeRepository;
     private final ClassChallengeAttemptRepository attemptRepository;
+    private final ClassChallengeAnswerRepository answerRepository;
     private final StudentService studentService;
     private final UserService userService;
 
@@ -79,10 +81,11 @@ public class ClassroomService {
     public void deleteClass(Long classroomId, User requestingUser) {
         Classroom classroom = requireClassroom(classroomId);
         requireOwnerOrAdmin(classroom, requestingUser);
-        // Challenges point at the class, so they (and their attempts) go first or
-        // the delete would fail on the foreign key.
+        // Challenges point at the class, so they (and their attempts and answers)
+        // go first or the delete would fail on the foreign key.
         List<ClassChallenge> challenges = challengeRepository.findByClassroomOrderByCreatedAtDesc(classroom);
         if (!challenges.isEmpty()) {
+            answerRepository.deleteByChallengeIn(challenges);
             attemptRepository.deleteByChallengeIn(challenges);
             challengeRepository.deleteAll(challenges);
         }

@@ -28,6 +28,8 @@ public class ClassChallengeDTO {
     private Integer maxAttempts;
     private Boolean visible;
     private Long attemptsUsed;
+    /** For a student: whether they have a Translation round of this challenge to pick up where they left off. */
+    private Boolean openRound;
     private List<Map<String, Object>> items;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
