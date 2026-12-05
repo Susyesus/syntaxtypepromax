@@ -17,6 +17,8 @@ import com.syntaxtype.demo.features.statistics.dto.DrillAttemptRequest;
 import com.syntaxtype.demo.features.statistics.service.AchievementEvaluatorService;
 import com.syntaxtype.demo.features.statistics.service.LeaderboardService;
 import com.syntaxtype.demo.features.statistics.service.UserStatisticsService;
+import com.syntaxtype.demo.features.translation.entity.TranslationAttempt;
+import com.syntaxtype.demo.features.translation.service.TranslationRounds;
 import com.syntaxtype.demo.features.user.entity.User;
 import com.syntaxtype.demo.features.user.repository.UserRepository;
 import org.springframework.cache.annotation.CacheEvict;
@@ -64,6 +66,7 @@ public class ScoreController {
     private final UserRepository userRepository;
     private final StudySessionRules studySessionRules;
     private final SniperTiers sniperTiers;
+    private final TranslationRounds translationRounds;
 
     public ScoreController(ScoreService scoreService,
                            ScoreRepository scoreRepository,
@@ -73,7 +76,8 @@ public class ScoreController {
                            AchievementEvaluatorService achievementEvaluatorService,
                            UserRepository userRepository,
                            StudySessionRules studySessionRules,
-                           SniperTiers sniperTiers) {
+                           SniperTiers sniperTiers,
+                           TranslationRounds translationRounds) {
         this.scoreService = scoreService;
         this.scoreRepository = scoreRepository;
         this.drillAttemptRepository = drillAttemptRepository;
@@ -83,6 +87,7 @@ public class ScoreController {
         this.userRepository = userRepository;
         this.studySessionRules = studySessionRules;
         this.sniperTiers = sniperTiers;
+        this.translationRounds = translationRounds;
     }
     /**
      * Aggregate of every user's scores — study data, so staff-only. Students
@@ -125,8 +130,10 @@ public class ScoreController {
      *
      * A Pre-Test, Practice or Post-Test session must pass StudySessionRules
      * first: 400 for numbers no game sends, 409 when a student's session is out
-     * of order. A repeat of an already saved submissionId gets a 200 and saves
-     * nothing, so the browser can retry safely.
+     * of order. A Translation Terminal session that names its round takes its
+     * numbers from the answers the server checked (TranslationRounds). A
+     * repeat of an already saved submissionId gets a 200 and saves nothing, so
+     * the browser can retry safely.
      *
      * @param category The game category (BUG_SMASHER, SYNTAX_SAVER, CODE_CHALLENGES, etc.)
      * @param request The score submission data
@@ -167,6 +174,13 @@ public class ScoreController {
             return ResponseEntity.ok(LeaderboardUpdateResult.builder()
                     .success(true).isNewBest(false).rank(null).build());
         }
+
+        // Translation Terminal: the counts, time and test set are the ones the
+        // server checked, in place of the game's (SRS T3.1 step 9).
+        TranslationAttempt translationRound =
+                categoryEnum == Category.CODE_CHALLENGES && request.getTranslationAttemptId() != null
+                        ? translationRounds.applyToSubmission(user, request)
+                        : null;
 
         // The study's order and number rules; throws 400 or 409 before anything is written.
         StudySessionRules.Admission admission = studySessionRules.admit(user, categoryEnum, request);
@@ -213,6 +227,7 @@ public class ScoreController {
         // Per-drill detail, when the game sends it (Objective 2.3). Persisted
         // after the session so the rows can point at a Score that has an id.
         saveDrillAttempts(savedScore, drillRows);
+        if (translationRound != null) translationRounds.link(translationRound, savedScore);
 
         // Update leaderboard if better — but never for PRACTICE plays. Practice
         // is unlimited training and is documented as keeping no leaderboard

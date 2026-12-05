@@ -2,6 +2,7 @@ package com.syntaxtype.demo.features.user.service;
 
 import com.syntaxtype.demo.core.enums.Role;
 import com.syntaxtype.demo.features.lesson.repository.ScoreRepository;
+import com.syntaxtype.demo.features.translation.repository.TranslationAttemptRepository;
 import com.syntaxtype.demo.features.user.entity.User;
 import com.syntaxtype.demo.features.user.repository.StudentRepository;
 import com.syntaxtype.demo.features.user.repository.TeacherRepository;
@@ -27,6 +28,7 @@ public class AccountDeletionService {
     private final StudentRepository studentRepository;
     private final TeacherRepository teacherRepository;
     private final ScoreRepository scoreRepository;
+    private final TranslationAttemptRepository translationAttemptRepository;
 
     /**
      * Deletes the account and its student or teacher profile. Refuses with a
@@ -45,6 +47,11 @@ public class AccountDeletionService {
         // the sessions stay safe even on a database that lacks that key.
         if (scoreRepository.existsByUser_UserId(userId)) {
             throw conflict("This account has saved game sessions, so deleting it would delete study data.");
+        }
+        // A Translation Terminal round keeps its checked answers even when the
+        // student left before the end and no session was saved.
+        if (translationAttemptRepository.existsByUser_UserId(userId)) {
+            throw conflict("This account has Translation Terminal answers saved, so deleting it would delete study data.");
         }
 
         try {

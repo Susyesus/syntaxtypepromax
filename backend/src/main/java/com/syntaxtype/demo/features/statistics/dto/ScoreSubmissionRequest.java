@@ -92,4 +92,12 @@ public class ScoreSubmissionRequest {
      * played. Optional; any other value is stored as null. See SniperTiers.
      */
     private Integer tier;
+
+    /**
+     * Translation Terminal only: the round the server checked the answers for
+     * (POST /api/translation/attempts). When present, the session's counts,
+     * time, accuracy and test set come from that round's checked answers, not
+     * from this request. See TranslationRounds.applyToSubmission.
+     */
+    private Long translationAttemptId;
 }
